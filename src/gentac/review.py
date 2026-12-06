@@ -92,14 +92,22 @@ class Chapter:
     mode: str
     shape: str
     paths: tuple[Path, ...]
+    optics: bool = False
 
     @property
     def title(self) -> str:
         """Return the chapter title used in the MP4 seek menu."""
         if self.mode == "grasp":
             return f"Franka 抓取与抬升   /   {self.shape.upper()}"
-        return TOOLS[self.shape] + (
-            "下压与释放" if self.mode == "press" else "下压、滑动与释放"
+        prefix = (
+            BACKENDS[_report(self.paths[0])["backend"]] + "   ·   "
+            if self.optics
+            else ""
+        )
+        return (
+            prefix
+            + TOOLS[self.shape]
+            + ("下压与释放" if self.mode == "press" else "下压、滑动与释放")
         )
 
     @property
@@ -121,9 +129,16 @@ def read_manifest(path: Path) -> list[Chapter]:
                 raise ValueError("Each grasp chapter needs one recording")
         elif shape not in TOOLS or len(paths) != 2:
             raise ValueError("Each bench chapter needs a FEM and MPM recording")
-        chapters.append(Chapter(sensor, mode, shape, paths))
+        optics = item.get("comparison") == "optics"
+        if item.get("comparison") not in (None, "optics") or (
+            optics and mode == "grasp"
+        ):
+            raise ValueError("Optical comparisons require a paired bench recording")
+        chapters.append(Chapter(sensor, mode, shape, paths, optics))
     if not chapters:
         raise ValueError("Empty review manifest")
+    if any(c.optics for c in chapters) and not all(c.optics for c in chapters):
+        raise ValueError("Keep optical comparisons in a separate manifest")
     if sum(c.mode == "grasp" for c in chapters) > 6:
         raise ValueError("The summary supports up to six grasp recordings")
     return chapters
@@ -227,7 +242,14 @@ def _streams(chapter):
                 r["indenter_shape"] != chapter.shape
                 or not r["release"]
                 or bool(r["requested_slide_m"]) != (chapter.mode == "slide")
-                or r["backend"] != ("genesis-fem-sap", "genesis-mpm-legacy")[k]
+                or (
+                    not chapter.optics
+                    and r["backend"] != ("genesis-fem-sap", "genesis-mpm-legacy")[k]
+                )
+                or (
+                    chapter.optics
+                    and r["tactile_camera"]["profile"] != ("raster", "pathtrace")[k]
+                )
             ):
                 raise ValueError(f"Unexpected bench recording at {path}")
             scene = _load(
@@ -243,6 +265,30 @@ def _streams(chapter):
             )
             streams.append(_Stream(path, scene))
     a, b = streams
+    if chapter.optics:
+        if (
+            a.report["backend"] != b.report["backend"]
+            or a.rgb.shape != b.rgb.shape
+            or not np.array_equal(a.camera, b.camera)
+        ):
+            raise ValueError("Optical views must use the same scene and resolution")
+        for key in a.data.keys() - {"tactile_rgb"}:
+            if not np.array_equal(a.data[key], b.data[key]):
+                raise ValueError(f"Optical views differ in {key}")
+        ca, cb = (s.report["tactile_camera"]["settings"] for s in streams)
+        if any(
+            ca.get(k) != cb.get(k)
+            for k in (ca.keys() | cb.keys())
+            - {
+                "profile",
+                "spp",
+                "max_depth",
+                "seed",
+                "aperture_radius_m",
+                "focus_distance_m",
+            }
+        ):
+            raise ValueError("Optical views must use the same sensor design")
     if a.force.shape != b.force.shape:
         raise ValueError("Inconsistent force map dimensions")
     if not np.array_equal(a.clock, b.clock) or not np.array_equal(
@@ -499,6 +545,53 @@ def _limits(streams):
     }
 
 
+def _optical_panels(canvas, d, streams, i, limits):
+    s = streams[0]
+    for left, right in ((32, 548), (568, 1942), (1962, 2528)):
+        d.rounded_rectangle((left, 164, right, 1291), radius=22, fill=PANEL)
+    _label(d, 290, 215, "Genesis  场景相机", 32, TEXT, True, "mm")
+    _fit(canvas, s.camera[i], 51, 262, 478, 368)
+    _label(d, 290, 682, f"压缩力   {-s.wrench[i, 2]:.3f} N", 32, TEXT, True, "mm")
+    d.line((58, 737, 522, 737), fill=RULE, width=2)
+    _label(d, 290, 784, f"Fz    ±{limits['map'][2]:.2f} mN / 格", 28, SOFT, True, "mm")
+    _fit(
+        canvas, _matrix(s.force[i, :, :, 2], limits["map"][2]), 74, 836, 432, 324, True
+    )
+    _label(d, 290, 1225, "蓝色为负    ·    橙色为正", 24, SOFT, False, "mm")
+    for j, stream in enumerate(streams):
+        y = 164 + j * 568
+        caption = (
+            "光栅化    /    Raster"
+            if not j
+            else f"路径追踪    /    {stream.report['tactile_camera']['settings']['spp']} spp"
+        )
+        _label(d, 912, y + 48, caption, 32, (MINT, GOLD)[j], True, "mm")
+        _label(d, 1590, y + 48, "相对首帧    ΔRGB ×3", 30, SOFT, True, "mm")
+        diff = np.clip(
+            128 + 3 * (stream.rgb[i].astype(np.int16) - stream.rgb[0]), 0, 255
+        ).astype(np.uint8)
+        for x, im in ((593, stream.rgb[i]), (1271, diff)):
+            d.rounded_rectangle((x, y + 90, x + 645, y + 536), radius=12, fill=INSET)
+            _fit(canvas, im, x, y + 90, 645, 446)
+    d.line((593, 726, 1916, 726), fill=RULE, width=2)
+    _label(d, 2245, 215, "凝胶表面与标记", 32, TEXT, True, "mm")
+    _fit(canvas, _gel(s, i, limits["down"]), 2015, 251, 460, 227)
+    _fit(canvas, _markers(s, i, limits["mult"]), 2015, 498, 460, 218)
+    _label(
+        d,
+        2245,
+        746,
+        f"面内位移  ×{limits['mult']}    /    {s.motion[i]:.3f} mm",
+        24,
+        SOFT,
+        False,
+        "mm",
+    )
+    d.line((1988, 791, 2500, 791), fill=RULE, width=2)
+    _label(d, 2245, 837, "六维力    /    N  ·  N·mm", 28, TEXT, True, "mm")
+    _trace(d, s, i, limits["wrench"], 750)
+
+
 def _frame(chapter, streams, limits, i, number, count, report):
     canvas = Image.new("RGB", (WIDTH, HEIGHT), BG)
     d = ImageDraw.Draw(canvas)
@@ -535,29 +628,34 @@ def _frame(chapter, streams, limits, i, number, count, report):
         "rm",
         True,
     )
-    for j, stream in enumerate(streams):
-        title = (
-            ("左指" if not j else "右指")
-            if grasp
-            else BACKENDS[stream.report["backend"]]
-        )
-        _row(
-            canvas,
-            d,
-            stream,
-            i,
-            164 + 573 * j,
-            title,
-            (MINT, GOLD)[j],
-            limits,
-            grasp,
-            j == 1,
-        )
+    if chapter.optics:
+        _optical_panels(canvas, d, streams, i, limits)
+    else:
+        for j, stream in enumerate(streams):
+            title = (
+                ("左指" if not j else "右指")
+                if grasp
+                else BACKENDS[stream.report["backend"]]
+            )
+            _row(
+                canvas,
+                d,
+                stream,
+                i,
+                164 + 573 * j,
+                title,
+                (MINT, GOLD)[j],
+                limits,
+                grasp,
+                j == 1,
+            )
     _label(
         d,
         55,
         1333,
-        f"力矩阵   {s.force.shape[2]} × {s.force.shape[1]}   /   传感器 XYZ   ·   压缩为负 Z   ·   颜色按幅值平方根映射",
+        f"同一帧物理形变    ·    内相机 {s.rgb.shape[2]} × {s.rgb.shape[1]} px    ·    中灰表示无变化"
+        if chapter.optics
+        else f"力矩阵   {s.force.shape[2]} × {s.force.shape[1]}   /   传感器 XYZ   ·   压缩为负 Z   ·   颜色按幅值平方根映射",
         23,
         SOFT,
     )
@@ -565,7 +663,9 @@ def _frame(chapter, streams, limits, i, number, count, report):
         d,
         2500,
         1333,
-        "同章上下同轴同量程    ·    力矩参考点为传感器原点    ·    时间为仿真时间",
+        "路径追踪保留采样噪声    ·    力矩参考点为传感器原点"
+        if chapter.optics
+        else "同章上下同轴同量程    ·    力矩参考点为传感器原点    ·    时间为仿真时间",
         23,
         SOFT,
         False,
@@ -598,14 +698,26 @@ def _cover(chapters):
         number=True,
     )
     _label(d, 2460, 98, "GENESIS    /    1.4.6", 32, DIM, True, "rm", True)
-    _label(d, 95, 238, "视触觉仿真检查", 100, TEXT, True)
-    _label(d, 101, 354, "台架对照 FEM 与 MPM     /     Franka 抓取对照左右指", 40, SOFT)
+    optics = chapters[0].optics
+    _label(d, 95, 238, "光学渲染对照" if optics else "视触觉仿真检查", 100, TEXT, True)
+    _label(
+        d,
+        101,
+        354,
+        "上排光栅化     /     下排路径追踪     ·     同一传感器与同一帧形变"
+        if optics
+        else "台架对照 FEM 与 MPM     /     Franka 抓取对照左右指",
+        40,
+        SOFT,
+    )
     count = sum(len(c.paths) for c in chapters)
     _label(
         d,
         2460,
         250,
-        f"{count}  组实验     ·     {len(chapters)}  个章节",
+        f"{len(chapters)}  组实验     ·     {count}  路成像"
+        if optics
+        else f"{count}  组实验     ·     {len(chapters)}  个章节",
         43,
         TEXT,
         True,
@@ -648,7 +760,9 @@ def _cover(chapters):
         d,
         100,
         1305,
-        "内相机 RGB 来自仿真。力图和六维力取各采样步最后一个物理子步，未做硬件精度标定。",
+        "右侧差分放大三倍。路径追踪保留原始采样噪声。灯位与材质参数为建模假设。"
+        if optics
+        else "内相机 RGB 来自仿真。力图和六维力取各采样步最后一个物理子步，未做硬件精度标定。",
         30,
         DIM,
     )

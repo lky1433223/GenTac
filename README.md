@@ -47,7 +47,7 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --st
 
 - [千觉官网](https://www.xenserobotics.com/zh/product/367/detail/10)给出外形 54.3 × 26.7 × 22 mm、感应面 18 × 33 mm、柔性层厚度范围 2–5 mm、标记密度 100 个/cm²。按投影面积和 1 mm 间距生成 594 个标记，未取得原厂逐点坐标。
 - X 为短边，Y 为长边，Z 从粘接面指向接触面。静止厚度按 `5 - 3 (y / 16.5)²` mm 取样，y 以 mm 计，网格条带间线性插值。台架以压头和静止曲面初次接触时的高度为压入零点。台架使用带倒角、后端加宽的简化壳体，感应区靠近 +Y 端。Franka 采用 6 mm 载板。曲线、外壳细节和粘接方式为工程近似，沿用前两款暂定材料。模型没有使用 XenseWS 的几何和标定表。
-- [OmniVTA 论文 III-A3](https://arxiv.org/html/2603.19201v1)记录 N1 的 700 × 400 RGB 流。这里按长边竖向输出宽 400、高 700。六个虚拟近场光源按每帧曲面和视线计算反射。光源增益与环境色以 [OmniVTA 样例视频](https://mrsecant.github.io/OmniVTA/assets/moive/dataset.mp4) 8 秒处第三行左侧原始触觉视图为外观参考。在 1920 × 1080 帧中取 x=[860,1000)、y=[530,772)，用 7 × 7 中值滤波抑制标记，对可见像素拟合每通道非负照明系数。样例拼图未逐帧注明设备，不能据此确认灯位、曝光、镜头参数或受力响应。光源、模糊和标记大小均可用 `--optics` 调整。
+- [OmniVTA 论文 III-A3](https://arxiv.org/html/2603.19201v1)记录 N1 的 700 × 400 RGB 流。这里按长边竖向输出宽 400、高 700。六个虚拟近场光源按每帧曲面和视线计算反射。仅旧版 `--renderer legacy` 的光源增益与环境色以 [OmniVTA 样例视频](https://mrsecant.github.io/OmniVTA/assets/moive/dataset.mp4) 8 秒处第三行左侧原始触觉视图为外观参考。在 1920 × 1080 帧中取 x=[860,1000)、y=[530,772)，用 7 × 7 中值滤波抑制标记，对可见像素拟合每通道非负照明系数。样例拼图未逐帧注明设备，不能据此确认灯位、曝光、镜头参数或受力响应。光源、模糊和标记大小均可用 `--optics` 调整。
 - 同步视频并排显示内相机原图和差分预览 `clip(128 + 3 × (RGB - RGB₀), 0, 255)`。灰色表示没有变化。差分增强只用于显示，存档的 `tactile_rgb` 保留原值。视频帧率与仿真采样间隔按项目约定设置，未复刻硬件时序。
 
 上述 N1 短程实验中，FEM 和 MPM 的保持阶段最低离桌高度分别为 6.23 和 5.47 mm，松开后两侧卸载。台架压入 0.5 mm 时，最大表面交叠分别约 0.106 和 0.368 mm。当前 MPM 的接触结果仍受网格尺度影响。
@@ -121,6 +121,18 @@ uv run --frozen python scripts/render_review.py output/manifest.json --out outpu
 
 输出为 `GenTac-review.mp4` 和记录时间及来源的 `index.json`。每个采样点至少展示一帧，部分阶段慢放，实际仿真时间见画面右上角。同一章上下两行按分量共用量程。力矩阵显示传感器 XYZ 分量（mN/格），六维力显示 N 和 N·mm。内相机差分以灰色表示无变化，显示相对首帧的三倍有符号 RGB 差值。
 
+### 光栅化与路径追踪对照视频
+
+对同一份带场景相机的台架记录分别运行两次 `scripts/render_tactile.py`，依次选择 `--renderer raster` 和 `--renderer pathtrace --spp 64`。在独立的清单中按此顺序列出两个结果目录，所有章节都加上 `"comparison":"optics"`。再用上面的 `scripts/render_review.py` 合成。
+
+```json
+[
+  {"comparison":"optics","sensor":"gelsight_mini","mode":"slide","shape":"box","runs":["mini-raster","mini-pathtrace"]}
+]
+```
+
+每章上排为光栅化，下排为路径追踪，两排均显示内部 RGB 和相对首帧的三倍差分。两侧显示同一时刻的场景、法向力图、表面、标记与六维力。渲染前检查两路的物理后端、采样、网格、标记、接触读数、场景帧和光学设计是否一致。
+
 ## 早期位移约束原型
 
 原型入口继续提供 UV 点阵渲染和四种形状的演示。它用解析形状指定受压点的位移，用于查看早期渲染和同步输出。
@@ -183,26 +195,35 @@ uv run --frozen python scripts/run_indentation.py --offset-mm 1 2 --slide-mm 1 -
 
 ## 内部触觉相机
 
-默认根据传感器选择光学响应。每帧将凝胶背面的针孔相机对准反光层，投影变形三角网格，按深度处理遮挡。对可见像素插值平滑法线和材料 UV，再用相机位置相关的颜色响应、变形贴图及点扩散模糊生成 RGB。视野外为黑色。相机固定的背景光场与随材料移动的标记分开计算。
+默认使用 `raster`。每款传感器有独立的光学设计文件，选择传感器时加载对应的灯位、强度、涂层、介质和相机，不会加载标定背景、查色表或神经网络。表中的 LED 布局、等效透明层厚度、折射率及曝光均为建模假设，尚未通过拆机或实物标定。
 
-- GelSight Mini 使用 UniVTAC 的 640 × 480 Taxim 背景与多项式表，按倾角、方位插值，再按像素位置求 RGB 增量。默认输出 320 × 240。
-- GF225 使用独立的 480 × 480 ViTai 背景和四层法线到颜色网络。输入为归一化行列号与法线，输出减去同位置平面响应。两种模型都使用标定背景作为零点，不重复添加方向光。
-- N1 默认使用解析近场光源，详见上方千觉夸克 N1 小节。
-- [光学资产来源与转换](src/gentac/calibration/README.md)记录了版本和文件摘要。缺少设备序列号、镜头和 LED 实测参数。针孔视场按凝胶尺寸估算，反射率、模糊半径和标记布局为预设。未逐界面追踪折射、多次散射和阴影。
+| 传感器配置 | 余弦 LED | 空气界面 Z | 折射率 | 涂层粗糙度 α | 曝光增益 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [GelSight Mini](src/gentac/optics/gelsight_mini.json) | 3 | −6 mm | 1.41 | 0.45 | 2.8 |
+| [GF225](src/gentac/optics/gf225.json) | 4 | −9 mm | 1.42 | 0.52 | 3.5 |
+| [千觉夸克 N1](src/gentac/optics/xense_n1.json) | 6 | −7 mm | 1.40 | 0.48 | 2.6 |
+
+在台架、Franka、批量实验和离线重渲染中可使用以下选项。光学选项与 FEM / MPM 独立，`--renderer legacy` 和 MPM 的 Legacy 接触耦合器是两件事。
+
+- `--renderer raster` 从变形接触面向相机投影，按 Snell 定律穿过平面界面。光栅化后在选中三角形内重新计算折射射线交点、平滑法线及材料坐标。LED 近似为点源，计算余弦发射、距离平方反比、入射余弦、网格自遮挡、Beer 消光及 Fresnel 透射。只计算直达光。曲面折射投影的三角形边界以直线近似。
+- `--renderer pathtrace --spp 64` 使用可选 Mitsuba 3 的 CPU scalar_rgb 和 volpath。真实几何为变形网格，光源为有限圆盘，照明包含介质内各向同性散射、吸收、介电界面折射与多次反射。默认每像素 8 条路径、最大深度 8、固定随机种子，低采样率会产生噪声和亮点。通过 `uv run --frozen --extra pathtrace` 启用，缺少依赖时显式报错。
+- `--renderer legacy` 恢复上版预设。Mini 使用 Taxim 背景与多项式，GF225 使用 ViTai 背景与四层网络，N1 使用 [旧版拟合灯光](src/gentac/optics/xense_n1_legacy.json)。参见[光学资产来源](src/gentac/calibration/README.md)。
+- `--renderer analytic` 使用旧版方向光和 Blinn–Phong，可通过 `examples/near_field_leds.json` 改用旧版近场灯。旧配置中的方向光、环境光和 Phong 参数会选中这条路径。
+
+同一个传感器的两种物理渲染器使用该型号自己的参数。透明基板与凝胶合并为单一均匀介质，LED 位于介质中。没有建模侧壁、真实多层涂层或完整镜头组。LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
 
 ### 更换光照或重新生成视频
 
 ```bash
-uv run --frozen python scripts/render_tactile.py output/<run-id> --video
-uv run --frozen python scripts/render_tactile.py output/<run-id> --optics examples/near_field_leds.json --video
-uv run --frozen python scripts/run_bench.py --optics examples/optics.json --video
+uv run --frozen python scripts/render_tactile.py output/<run-id> --renderer raster --video
+uv run --frozen --extra pathtrace python scripts/render_tactile.py output/<run-id> --renderer pathtrace --spp 64
+uv run --frozen python scripts/run_bench.py --sensor gf225 --renderer legacy
+uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --renderer raster --video
 ```
 
-`render_tactile.py` 可读取台架、双指根目录或单指目录。结果写入新的独立目录，保留原始力和几何。生成同步视频要求原始台架或双指根目录有 Genesis 相机帧。仅绘图会使用归档里的 RGB，旧数据需先重渲染。可用 `--no-tactile-camera` 跳过内相机。
+`render_tactile.py` 读取台架、双指根目录或单指目录。生成新目录，保留原始力和几何。生成同步视频要求原存档有 Genesis 相机帧。绘图入口只读取已保存的 RGB。使用 `--optics 文件.json` 覆盖所选型号的部分设置。两种物理渲染器之间以显式 CLI 选择优先。贴图路径相对于配置文件，左上对应最小 X、最小 Y。贴图已含标记时设 `texture_has_markers` 为 true。实际设置写入 `run.json`。
 
-- 配置只改分辨率、`standoff_m`、`marker_diameter_m`、`marker_reflectance`、`blur_sigma_px` 或贴图时，沿用传感器光学模型。`texture_path` 从配置目录解析，左上对应最小 X、最小 Y。默认均匀反射层与黑点组成同一张材料贴图。贴图已含标记时设 `texture_has_markers` 为 true，并保证与数值布局对齐。
-- 显式设置灯光或反射参数会选择 `analytic`。近场示例中每个 `leds` 条目的 `position_m` 和 `axis` 使用传感器坐标，`rgb` 是轴向 10 mm 处的相对照度，`order` 控制余弦发射分布。根据反投影三维点计算距离平方反比、入射余弦和 Blinn–Phong 高光。示例灯位为假设值。配置 `leds` 时默认清空方向光。
-- `examples/optics.json` 演示方向光 `lights` 与环境、漫反射、镜面反射参数。实际生效的设置记录在 `run.json` 中。外部贴图另记 SHA-256。
+相机默认按静止面的折射投影自动选取视场，可指定 `focal_length_px`。支持 `blur_sigma_px`、径向畸变 `radial_k1` 和 `radial_k2`、曝光增益 `exposure`、白平衡 `white_balance` 和幂律 `gamma`。把 `full_well_e` 设为正值启用泊松散粒噪声，可另设以电子数计的 `read_noise_e`。路径追踪可设置 `aperture_radius_m` 与 `focus_distance_m` 启用薄透镜。几何与标记仍记录中心光线投影，未对光圈和随机路径做平均。
 
 ### 实拍光学对照
 
@@ -210,12 +231,18 @@ uv run --frozen python scripts/run_bench.py --optics examples/optics.json --vide
 uv run --frozen python scripts/compare_optics.py /path/to/dataPack.npz --sensor gelsight_mini --order bgr --radius-mm 2.35 --pitch-mm 0.0295
 ```
 
-输入包含无标记背景 `f0`、接触图 `imgs`、像素圆心 `touch_center`（X、Y）与半径 `touch_radius`。图像按 0–255 计。依实测填写球半径和每像素毫米数。只在标注圆内用理想球面法线检查颜色响应。输出 `comparison.png` 和逐帧 `metrics.json`，报告 RGB 平均绝对误差、仅使用原背景的误差和颜色增量相关系数。该检查不覆盖凝胶力学、接触区以外的过渡或标记位移。
+输入包含无标记背景 `f0`、接触图 `imgs`、像素圆心 `touch_center`（X、Y）与半径 `touch_radius`。图像按 0–255 计。依实测填写球半径和每像素毫米数。物理渲染在静止平面上构造理想球冠网格，按像素间距估算近轴焦距，用折射射线反投影圆心。受压图和无载图都来自渲染器，实拍仅用于误差计算。仅对标注圆内计算原始 RGB 误差 `mae`、相对各自背景的增量误差 `delta_mae`、无变化基线 `flat_mae` 和增量相关系数。不覆盖凝胶力学或标记位移。旧版 `--renderer legacy` 使用理想球面法线与实拍背景。
 
-UniVTAC 两个 640 × 480 目录内的 dataPack 和多项式表分别完全相同，不可当作两套独立设备数据。Mini 目录的 24 张标定图按 params.json 的 0.0295 mm/px 和假设球半径 2.35 mm 计算，平均绝对误差 20.23，背景基线 30.01，平均相关系数 0.732。该结果属于同源检查。GF225 的 480 × 480 资产没有配对受压照片，尚未验证实物接触颜色。
+Mini 标定包 24 帧、假设球半径 2.35 mm、0.0295 mm/px 的检查结果如下。MAE 单位为 8 位 RGB 数值，零变化基线的增量 MAE 为 30.01。旧模型使用同源标定数据。两份 640 × 480 标定包重复，GF225 和 N1 仍缺独立配对数据。
+
+| 模式 | RGB MAE | 增量 MAE | 增量相关系数 |
+| --- | ---: | ---: | ---: |
+| raster | 57.27 | 24.50 | 0.558 |
+| pathtrace，8 spp | 55.03 | 28.14 | 0.299 |
+| legacy，Taxim | 20.23 | 20.23 | 0.732 |
 
 ### 读数
 
 - `tactile-preview.png` 并排显示初始与末帧的触觉 RGB。释放工况还会加入抬升前的采样帧。单指预览会加入峰值压缩力帧。相机投影发生重叠时，按深度选择最近三角形，涉及的帧记录在 `z_buffer_frames`。
-- `state.npz` 中的 `tactile_rgb`、`tactile_depth_m`、`tactile_depth_delta_m` 和 `tactile_normal` 共享像素坐标和采样步。深度是相机轴向距离，视野内没有表面的像素用 NaN 表示。法线朝向相机，以传感器系表达。
+- `state.npz` 中的 `tactile_rgb`、`tactile_depth_m`、`tactile_depth_delta_m` 和 `tactile_normal` 共享像素坐标和采样步。深度是相机轴向距离，视野内没有表面的像素用 NaN 表示。法线朝向相机，以传感器系表达。`tactile_normal` 为三角面法线，`tactile_shading_normal` 为中心光线处的平滑法线。
 - `tactile_marker_uv_px` 和 `tactile_marker_disp_px` 保存同一相机下的标记坐标和位移。相机参数记录在 `run.json`。
