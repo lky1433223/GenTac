@@ -1,6 +1,6 @@
 # GenTac
 
-基于 Genesis 1.4.6 的视触觉仿真。固定台架以 GelSight Mini 的公开仿真配置为尺寸参考，通过原生 FEM + SAP 接触求解球形压头和凝胶的相互作用。默认同步输出三维表面、深度、触觉 RGB、标记轨迹、三分量接触力图和六维力。
+基于 Genesis 1.4.6 的视触觉仿真。固定台架和 Franka 双指场景共用传感器定义和读数格式，可选择 FEM + SAP 或 MPM + Legacy。默认同步输出三维表面、深度、触觉 RGB、标记轨迹、三分量接触力图和六维力。
 
 ## 目录结构
 
@@ -9,23 +9,117 @@
 - `examples/` 存放固定示例及其运行命令。
 - `tests/` 预留给自动化测试。
 
-## 固定台架
+## 快速开始
 
-需要 Python 3.12–3.14 和 uv，固定台架使用 CPU。
+使用 Python 3.12–3.14 和 uv。仿真默认在 CPU 运行，首次启动需编译 Genesis 内核。生成 MP4 需要 PATH 上的 FFmpeg。
 
 ```bash
 uv sync --frozen --python 3.12
-uv run --frozen python scripts/run_indentation.py
+uv run --frozen python scripts/run_bench.py --backend fem --sensor gelsight_mini --shape sphere
+uv run --frozen python scripts/run_bench.py --backend mpm --sensor gf225 --shape box --depth-mm 0.3 --slide-mm 0.6 --release --video
+uv run --frozen python scripts/run_grasp.py --backend fem --sensor gelsight_mini --video
 ```
 
-`--depth-mm` 控制压头的目标压入量，默认 0.5 mm。`--radius-mm` 和 `--hydroelastic-modulus-pa` 分别设置球半径和 SAP 凝胶接触模量，默认 3 mm 和 2 MPa。`--steps` 和 `--save-every` 控制仿真与采样。每次运行写入独立的 `output/indent-*/`，可用 `--out` 指定目录，已有目录须显式加 `--overwrite` 才能复用。
+### 传感器与求解后端
 
-压头由固定基座上的 X/Z 滑动关节做位置控制。`--slide-mm 1` 会在压入并保持 Z 目标后沿 +X 横拖 1 mm，负值沿 −X，默认 0。接触载荷会影响关节的实际位置。滑台等效质量和控制增益是暂定值，记录在 `run.json`。`state.npz` 保存实际球心 `indenter_center_m`、目标球心 `indenter_target_center_m` 和实际速度 `indenter_velocity_m_s`。
+| `--sensor` | 凝胶 X × Y × Z（mm） | 标记列 × 行 | 默认图像（像素） |
+| --- | --- | --- | --- |
+| [gelsight_mini](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/third_party/TacEx/source/tacex_assets/tacex_assets/sensors/gelsight_mini/gsmini_cfg.py) | 25.25 × 20.75 × 4.5 | 11 × 9 | 320 × 240 |
+| [gf225](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/third_party/TacEx/source/tacex_assets/tacex_assets/sensors/gf225/gf225_cfg.py) | 27 × 29 × 2 | 15 × 15 | 480 × 480 |
+| [xense_n1](https://www.xenserobotics.com/zh/product/367/detail/10) | 18 × 33 × 2–5 | 18 × 33 | 400 × 700 |
+
+GelSight Mini 与 GF225 均以 UniVTAC 内置 TacEx 的名义尺寸、标记行列数为参考，X 对应 length、Y 对应 width。GF225 的台架外壳为 28 × 32 × 24 mm，使用 24 mm 相机距离近似。这两款凝胶使用平板，标记边距、照明和材料参数未经标定。两者暂用 50 kPa 杨氏模量、0.45 泊松比、1000 kg/m³ 密度和 0.6 摩擦系数。程序不依赖本机的 UniVTAC 仓库。
+
+- `--backend fem` 使用四面体 FEM 和 SAP，底面顶点随外壳链接，表面直接取边界三角形。
+- `--backend mpm` 使用 MPM 粒子和 Legacy 耦合。台架通过弹簧将底层粒子绑定到固定外壳，表面顶点由静止时绑定的邻域粒子位移重建。两种后端均以静止三角面重心坐标连续跟踪标记。粒子间距、材料映射及子步时长见运行记录。MPM 网格接触区域可延伸到几何边界外，重建表面与刚体可能交叠。
+- 两后端共用目标轨迹，接触实现、离散方法和子步数不同。对照时还应核对实际压头轨迹与表面交叠，不能把全部差异归于材料本构。
+
+在 GF225 方块下压 0.3 mm、横拖 0.6 mm 后释放的 120 步实验中，FEM 和 MPM 的最大表面交叠估计分别为 0.136 mm 和 0.406 mm。两者卸载后均无接触力。交叠是压头理想几何与重建表面的差异，不能将目标行程直接当成凝胶形变量。
+
+## 千觉夸克 N1
+
+```bash
+uv run --frozen python scripts/run_bench.py --sensor xense_n1 --backend fem --shape sphere --depth-mm 0.5 --slide-mm 1 --steps 40 --save-every 2 --release --video
+uv run --frozen python scripts/run_bench.py --sensor xense_n1 --backend mpm --shape sphere --depth-mm 0.5 --slide-mm 1 --steps 40 --save-every 2 --release --video
+uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend fem --steps 240 --save-every 8 --lift-mm 25 --video
+uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --steps 220 --save-every 10 --lift-mm 25 --video
+```
+
+- [千觉官网](https://www.xenserobotics.com/zh/product/367/detail/10)给出外形 54.3 × 26.7 × 22 mm、感应面 18 × 33 mm、柔性层厚度范围 2–5 mm、标记密度 100 个/cm²。按投影面积和 1 mm 间距生成 594 个标记，未取得原厂逐点坐标。
+- X 为短边，Y 为长边，Z 从粘接面指向接触面。静止厚度按 `5 - 3 (y / 16.5)²` mm 取样，y 以 mm 计，网格条带间线性插值。台架以压头和静止曲面初次接触时的高度为压入零点。台架使用带倒角、后端加宽的简化壳体，感应区靠近 +Y 端。Franka 采用 6 mm 载板。曲线、外壳细节和粘接方式为工程近似，沿用前两款暂定材料。模型没有使用 XenseWS 的几何和标定表。
+- [OmniVTA 论文 III-A3](https://arxiv.org/html/2603.19201v1)记录 N1 的 700 × 400 RGB 流。这里按长边竖向输出宽 400、高 700。六个虚拟近场光源按每帧曲面和视线计算反射。光源增益与环境色以 [OmniVTA 样例视频](https://mrsecant.github.io/OmniVTA/assets/moive/dataset.mp4) 8 秒处第三行左侧原始触觉视图为外观参考。在 1920 × 1080 帧中取 x=[860,1000)、y=[530,772)，用 7 × 7 中值滤波抑制标记，对可见像素拟合每通道非负照明系数。样例拼图未逐帧注明设备，不能据此确认灯位、曝光、镜头参数或受力响应。光源、模糊和标记大小均可用 `--optics` 调整。
+- 同步视频并排显示内相机原图和差分预览 `clip(128 + 3 × (RGB - RGB₀), 0, 255)`。灰色表示没有变化。差分增强只用于显示，存档的 `tactile_rgb` 保留原值。视频帧率与仿真采样间隔按项目约定设置，未复刻硬件时序。
+
+上述 N1 短程实验中，FEM 和 MPM 的保持阶段最低离桌高度分别为 6.23 和 5.47 mm，松开后两侧卸载。台架压入 0.5 mm 时，最大表面交叠分别约 0.106 和 0.368 mm。当前 MPM 的接触结果仍受网格尺度影响。
+
+## 固定台架
+
+`scripts/run_indentation.py` 兼容旧命令，使用与 `scripts/run_bench.py` 相同的入口。默认 FEM、GelSight Mini、球形压头。用 `--shape sphere|box|cylinder` 选择球、立方体或轴向沿 Z 的圆柱。三者的包围盒边长都等于两倍 `--radius-mm`。原生相机模式下可见支撑桌面，固定外壳直接约束到世界，桌面不参与额外碰撞。`--video` 自动打开相机并生成同步视频。
+
+`--depth-mm` 控制压头的目标压入量，默认 0.5 mm。`--radius-mm` 和 `--hydroelastic-modulus-pa` 分别设置压头半宽和仅 FEM 可用的 SAP 凝胶接触模量，默认 3 mm 和 2 MPa。`--steps` 和 `--save-every` 控制仿真与采样。每次运行写入独立的 `output/indent-*/`，可用 `--out` 指定目录，已有目录须显式加 `--overwrite` 才能复用。
+
+压头由固定基座上的 X/Z 滑动关节做位置控制。`--slide-mm 1` 会在压入并保持 Z 目标后沿 +X 横拖 1 mm，负值沿 −X，默认 0。接触载荷会影响关节的实际位置。滑台等效质量和控制增益是暂定值，记录在 `run.json`。`state.npz` 保存实际压头中心 `indenter_center_m`、目标压头中心 `indenter_target_center_m` 和实际速度 `indenter_velocity_m_s`。
 
 - `state.npz` 包含时序 `surface_xyz_m`、共享三角面索引 `surface_faces`、`marker_id`、`marker_xyz_m` 和 `marker_disp_m`。坐标均为传感器局部坐标，单位为米。标记用同一组重心权重跟踪表面材料点。
-- `run.json` 记录材料、挂载、目标深度和诊断结果。`surface_overlap_m` 根据球心到变形后三角表面的最近距离计算，记录各采样时刻凝胶与理想球面的交叠深度。
+- `run.json` 记录材料、挂载、目标深度和诊断结果。`surface_overlap_m` 根据球心到变形后三角表面的最近距离计算，记录与球面的交叠深度。平底压头则以底面网格、边缘及覆盖范围内的顶点估算最大交叠。
 
-台架采用平板凝胶和刚性块状外壳。外壳固定于世界系，顶面为传感器的 `z = 0`，凝胶底面粘接到外壳 link。当前外壳只通过粘接约束支撑凝胶，外壳碰撞关闭。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
+台架采用预设凝胶和刚性外壳。外壳固定于世界系，顶面为传感器的 `z = 0`，凝胶底面固定在外壳上。当前外壳只通过粘接约束支撑凝胶，外壳碰撞关闭。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
+
+## Franka 双指实验
+
+```bash
+uv run --frozen python scripts/run_grasp.py --backend fem --sensor gelsight_mini --video
+uv run --frozen python scripts/run_grasp.py --backend mpm --sensor gf225 --camera
+uv run --frozen python scripts/plot_indentation.py output/<grasp-run-id> --combined
+```
+
+使用 Genesis 自带的 Franka Panda 关节模型。两块凝胶的 +Z 均指向夹爪中间，外壳随左右指运动。为容纳传感器，指端采用紧凑安装板。机械臂接近、合指、抬升、保持、松开，方块由场景接触求解。用 `--lift-mm` 设置目标抬升量，`--compression-mm` 设置单侧目标压入量。控制目标和实际物体位移可不同。手指载体厚度上限 6 mm，GF225 和 N1 使用缩短的安装板。机械臂模型的碰撞关闭，方块与凝胶和支撑面接触。凝胶粘接约束驱动材料随动，上一仿真步的接触力和力矩显式施加给手指，存在一步延迟，未模拟外壳和胶层的完整动力学。
+
+台架 FEM 的 2 MPa 接触模量在抓取中曾引起瞬时弹飞，抓取默认使用暂定的 35 kPa 和每轴 9 个初始表面节点。默认每侧目标压入量为 FEM 厚度的 20%、MPM 厚度的 30%。抓取时 FEM 凝胶使用场景重力，MPM 凝胶关闭自重，两者的自由方块都受重力作用。若要比较同一压入目标，可显式传入相同的 `--compression-mm`、`--lift-mm`、`--steps`。
+
+- 根目录 `state.npz` 保存时间、关节位置、物体位姿和可选原生相机图像。左右指的 `left/`、`right/` 分别保存传感器局部读数、传感器世界位姿和独立的 `run.json`。可对单侧目录执行离线重渲染。
+- `--camera` 仅记录场景相机，`--video` 同时输出 `combined-video/grasp-combined.mp4`。已经使用 `--video` 时无需再执行绘图命令。
+- 核对保持阶段两侧法向载荷、物体相对桌面的高度及释放后的轨迹。仅有瞬时高度峰值不能判定抓取成功。根目录 `run.json` 的 `grasp_succeeded` 要求保持期至少三个采样、方块最低点持续离桌、两侧都有压缩载荷且最高位置未大幅超过目标。`release_succeeded` 还要求末帧回到桌面附近且两侧卸载。阈值与实际读数均保存在报告内。这是工程判据，不能证明无滑移或实物抓取成功。
+
+### 已验证的短程抓取
+
+以下配置均观察到双侧持续受力、方块离桌和释放后落回桌面。两种 MPM 传感器使用同一条抬升轨迹，FEM 的两组轨迹不同。这些命令用于复现功能检查，不能据此比较后端精度。
+
+```bash
+uv run --frozen python scripts/run_grasp.py --backend fem --sensor gelsight_mini --steps 290 --surface-grid 7 --lift-mm 25 --save-every 6 --video
+uv run --frozen python scripts/run_grasp.py --backend fem --sensor gf225 --steps 300 --surface-grid 9 --lift-mm 45 --compression-mm 0.4 --video
+uv run --frozen python scripts/run_grasp.py --backend mpm --sensor gelsight_mini --steps 220 --lift-mm 25 --save-every 10 --video
+uv run --frozen python scripts/run_grasp.py --backend mpm --sensor gf225 --steps 220 --lift-mm 25 --save-every 10 --video
+```
+
+## 批量对照实验
+
+```bash
+uv run --frozen python examples/run_experiments.py press --sensor gelsight_mini
+uv run --frozen python examples/run_experiments.py slide --sensor gf225 --shape box --video
+uv run --frozen python examples/run_experiments.py grasp --backend fem --sensor all
+```
+
+`press` 对球、立方体和圆柱各压入 0.3 mm 后释放，`slide` 在相同深度增加 0.6 mm 横拖，`grasp` 运行自由方块抓取。默认比较两种后端和 GelSight Mini。用 `--backend`、`--sensor` 和台架的 `--shape` 选单项或 `all`。每组工况在独立进程运行，输出放在同一个 `output/comparison-*/` 下，`summary.json` 记录各次命令参数、退出状态和读数摘要。每项的 `exit_code` 表示进程状态，`passed` 表示是否完成运行并通过相应检查。抓取还要求抬升与释放均达标。任一项失败时，批处理会在其余实验完成后以非零状态退出。批量运行 MPM 抓取在 CPU 上耗时较长。
+
+## 多工况检查视频
+
+用 `scripts/render_review.py` 把带有 Genesis 原生相机和触觉 RGB 的运行目录合成一个带章节的 MP4。需要带 libx264 的 FFmpeg 和中文字体（冬青黑体、Noto Sans CJK 或微软雅黑）。将下面的示例保存为 `output/manifest.json`，按实际目录调整路径。路径相对于清单，数组顺序就是播放顺序。
+
+```json
+[
+  {"sensor":"gelsight_mini","mode":"slide","shape":"box","runs":["box-fem","box-mpm"]},
+  {"sensor":"xense_n1","mode":"grasp","shape":"mpm","runs":["n1-grasp-mpm"]}
+]
+```
+
+```bash
+uv run --frozen python scripts/render_review.py output/manifest.json --out output/review
+```
+
+台架用 `--camera --release` 录制，同一章按 FEM、MPM 排列，采样步、时间、目标轨迹及力图尺寸须一致。`mode` 选 `press` 或 `slide`，`shape` 选 `sphere`、`box` 或 `cylinder`。抓取用 `grasp`，每章指定一个后端和一个含左右指的运行目录，片尾最多汇总六组。台架每章最多 80 个采样点，抓取最多 110 个。所有读数使用传感器原点作为力矩参考点。
+
+输出为 `GenTac-review.mp4` 和记录时间及来源的 `index.json`。每个采样点至少展示一帧，部分阶段慢放，实际仿真时间见画面右上角。同一章上下两行按分量共用量程。力矩阵显示传感器 XYZ 分量（mN/格），六维力显示 N 和 N·mm。内相机差分以灰色表示无变化，显示相对首帧的三倍有符号 RGB 差值。
 
 ## 早期位移约束原型
 
@@ -56,12 +150,12 @@ uv run --frozen python scripts/plot_indentation.py output/<run-id> --frame 10 --
 
 将命令中的 `<run-id>` 替换为实际目录名。默认使用最后一个采样帧。`--frame` 是从零开始的采样索引，支持负数。每帧生成独立的 `plots-step-*/` 目录，已有同名目录时报错。
 
-- `diagnostics.png` 显示压陷、标记位移、球面交叠的时序及选中帧的位移场。
-- `simulation.png` 左侧显示三维凝胶和球形压头，右侧显示俯视位移场。颜色表示下沉量，箭头为放大 20 倍的标记面内位移。各帧共享色标和视野。
+- `diagnostics.png` 显示压陷、标记位移、压头交叠的时序及选中帧的位移场。
+- `simulation.png` 左侧显示三维凝胶和压头，右侧显示俯视位移场。颜色表示下沉量，箭头为放大 20 倍的标记面内位移。各帧共享色标和视野。
 - `indentation.mp4` 由 `--video` 启用，需在 PATH 上安装 FFmpeg。视频用上述视图按 10 FPS 播放所有采样帧，画面显示实际仿真时间。
-- `texture.png` 在传感器 XY 平面俯视比较静止和变形贴图。默认使用棋盘格。指定图片时，图像上边对应传感器的 +Y 方向。每个表面三角形携带从静止位置计算的 UV，绘图时用变形后的顶点插值。该图显示面内形变，三维高度变化可在仿真网格图和压陷图中查看。
+- `texture.png` 默认直接比较静止与所选帧的内相机 RGB。显式传入 `--texture` 时，改为显示俯视 UV 贴图诊断。图像上边对应传感器 +Y，区别于内相机的向下 +Y。
 
-### Genesis 相机与贴图对照
+### Genesis 外部相机与内部触觉相机
 
 ```bash
 uv run --frozen python scripts/run_indentation.py --camera
@@ -69,9 +163,9 @@ uv run --frozen python scripts/plot_indentation.py output/<run-id> --camera-text
 uv run --frozen python scripts/plot_indentation.py output/<run-id> --combined
 ```
 
-`--camera` 将 Genesis 外部调试相机的 RGB 与 FEM 网格状态在同一仿真步保存到 `state.npz`。`--camera-texture` 使用 FFmpeg 生成 `genesis-and-texture.mp4` 及静态预览。左侧是相机画面，右侧是接触区域贴图与真实位移比例的标记。可以加 `--texture` 替换默认棋盘格。
+`--camera` 将 Genesis 外部调试相机的 RGB 与凝胶表面状态在同一仿真步保存到 `state.npz`。`--camera-texture` 使用 FFmpeg 生成 `genesis-and-texture.mp4` 及静态预览。左侧是相机画面，右侧默认是相同采样步的 `tactile_rgb`，保留相机图像方向，不附加散点。显式指定 `--texture` 或跳过内相机时，右侧为几何诊断视图。
 
-`--combined` 将 Genesis 相机和材质贴图放在上排，FEM 三维重建和俯视位移图放在下排，合成为一个同步视频 `combined-video/indentation-combined.mp4`。同样支持 `--texture`。
+`--combined` 将 Genesis 相机和内相机 RGB 放在上排，表面三维重建和俯视位移图放在下排，合成为一个同步视频 `combined-video/indentation-combined.mp4`。同样支持 `--texture`。同步视频的标记箭头倍率按全程最大面内位移确定并显示在标题中，避免大位移时遮挡。重复生成同一组图或视频时需显式加 `--overwrite`，不会改写原始仿真数据。
 
 ## 接触力图与六维力
 
@@ -79,30 +173,49 @@ uv run --frozen python scripts/plot_indentation.py output/<run-id> --combined
 uv run --frozen python scripts/run_indentation.py --offset-mm 1 2 --slide-mm 1 --release --steps 150 --save-every 5 --force-resolution 48 36 --reference-mm 0 0 4.5
 ```
 
-`--offset-mm X Y` 设置起始球心的平面偏移。横拖距离相对于起始球心。加 `--release` 后，前 70% 的时间完成压入和可选横拖，随后 20% 抬回初始高度，最后 10% 保持。采样间隔应足够小以覆盖受载阶段。
+`--offset-mm X Y` 设置压头起始中心的平面偏移。横拖距离相对于压头起始中心。无释放时起始间隙为 0.1 mm。加 `--release` 后，起止间隙均为 1 mm 以避开 MPM 网格的影响范围，前 70% 的时间完成压入和可选横拖，随后 20% 抬回初始高度，最后 10% 保持。采样间隔应足够小以覆盖受载阶段。
 
-- `contact_force_map_n` 的形状为 (帧数, 高, 宽, 3)。`--force-resolution 宽 高` 默认 32 × 24，独立于相机。每格累加作用在凝胶上的力，单位 N。按静止平板的两条切向 +X、+Y 和法向 +Z 排列，压缩为负 Z。网格覆盖静止凝胶的 XY 范围，列沿 +X，行沿 +Y。按当前接触位置归格，越界点计入边缘格。没有接触时全零。
+- `contact_force_map_n` 的形状为 (帧数, 高, 宽, 3)。`--force-resolution 宽 高` 默认 32 × 24，独立于相机。每格累加作用在凝胶上的力，单位 N。按传感器 +X、+Y、+Z 排列，向底面压缩为负 Z。网格覆盖静止凝胶的 XY 范围，列沿 +X，行沿 +Y。按当前接触位置归格，越界点计入边缘格。没有接触时全零。
+- N1 额外导出 `contact_surface_force_map_n`，按静止曲面网格行中心的 X 切向、纵向切向、朝外法向排列。`contact_surface_basis` 为每行的 3 × 3 正交基，行向量用传感器 XYZ 表示。应先转回 XYZ 再跨行求和。六维力始终从原始接触点和力计算。
 - `contact_wrench` 每帧依次给出 Fx、Fy、Fz（N）和 Mx、My、Mz（N·m）。`--reference-mm X Y Z` 指定传感器系参考点，默认外壳顶面中心 (0, 0, 0)，按米保存为 `wrench_reference_m`。力矩直接累加每个接触点相对参考点的位置与力的叉积，不受网格分辨率影响。
-- 第 i 帧的接触点用 `a, b = state["contact_offsets"][i:i+2]` 定位，读取 `contact_points_m[a:b]` 和 `contact_forces_n[a:b]`。点是 SAP 三角形与四面体相交区域的质心，随接触变化，没有稳定材料 ID。
-- 每个采样步取最后一个物理子步的 SAP 接触冲量，转到传感器系后除以子步时长 0.001 s。它表示该子步内的平均力，未跨采样间隔做平均。读取依赖 Genesis 1.4.6 内部字段，升级时需重新核对。材料、滑台和接触参数尚未标定，纯压入也可能出现横向力波动。
+- 第 i 帧的接触点用 `a, b = state["contact_offsets"][i:i+2]` 定位，读取 `contact_points_m[a:b]` 和 `contact_forces_n[a:b]`。点是 SAP 三角形与四面体相交区域的质心或 Legacy 发生动量交换的 MPM 网格节点，随接触变化，没有稳定材料 ID。
+- 每个采样步取最后一个物理子步的 SAP 接触冲量或 Legacy 碰撞前后节点的动量变化，转到传感器系后除以该后端的子步时长。它表示该子步内的平均力，未跨采样间隔做平均。读取依赖 Genesis 1.4.6 内部字段，升级时需重新核对。材料、滑台和接触参数尚未标定，纯压入也可能出现横向力波动。
 
 ## 内部触觉相机
 
+默认根据传感器选择光学响应。每帧将凝胶背面的针孔相机对准反光层，投影变形三角网格，按深度处理遮挡。对可见像素插值平滑法线和材料 UV，再用相机位置相关的颜色响应、变形贴图及点扩散模糊生成 RGB。视野外为黑色。相机固定的背景光场与随材料移动的标记分开计算。
+
+- GelSight Mini 使用 UniVTAC 的 640 × 480 Taxim 背景与多项式表，按倾角、方位插值，再按像素位置求 RGB 增量。默认输出 320 × 240。
+- GF225 使用独立的 480 × 480 ViTai 背景和四层法线到颜色网络。输入为归一化行列号与法线，输出减去同位置平面响应。两种模型都使用标定背景作为零点，不重复添加方向光。
+- N1 默认使用解析近场光源，详见上方千觉夸克 N1 小节。
+- [光学资产来源与转换](src/gentac/calibration/README.md)记录了版本和文件摘要。缺少设备序列号、镜头和 LED 实测参数。针孔视场按凝胶尺寸估算，反射率、模糊半径和标记布局为预设。未逐界面追踪折射、多次散射和阴影。
+
+### 更换光照或重新生成视频
+
 ```bash
-uv run --frozen python scripts/run_indentation.py --optics examples/optics.json
-uv run --frozen python scripts/render_tactile.py output/<run-id> --optics examples/optics.json
+uv run --frozen python scripts/render_tactile.py output/<run-id> --video
+uv run --frozen python scripts/render_tactile.py output/<run-id> --optics examples/near_field_leds.json --video
+uv run --frozen python scripts/run_bench.py --optics examples/optics.json --video
 ```
 
-默认开启内部相机，`--no-tactile-camera` 可跳过成像。外部调试相机仍由 `--camera` 单独控制。第二条命令读取已有运行目录，在独立目录保存更新后的完整结果，不启动 Genesis。旧运行中缺少的力读数无法通过重渲染补回。
+`render_tactile.py` 可读取台架、双指根目录或单指目录。结果写入新的独立目录，保留原始力和几何。生成同步视频要求原始台架或双指根目录有 Genesis 相机帧。仅绘图会使用归档里的 RGB，旧数据需先重渲染。可用 `--no-tactile-camera` 跳过内相机。
 
-复制 `examples/optics.json` 即可修改光学参数，缺省字段使用内置值。
+- 配置只改分辨率、`standoff_m`、`marker_diameter_m`、`marker_reflectance`、`blur_sigma_px` 或贴图时，沿用传感器光学模型。`texture_path` 从配置目录解析，左上对应最小 X、最小 Y。默认均匀反射层与黑点组成同一张材料贴图。贴图已含标记时设 `texture_has_markers` 为 true，并保证与数值布局对齐。
+- 显式设置灯光或反射参数会选择 `analytic`。近场示例中每个 `leds` 条目的 `position_m` 和 `axis` 使用传感器坐标，`rgb` 是轴向 10 mm 处的相对照度，`order` 控制余弦发射分布。根据反投影三维点计算距离平方反比、入射余弦和 Blinn–Phong 高光。示例灯位为假设值。配置 `leds` 时默认清空方向光。
+- `examples/optics.json` 演示方向光 `lights` 与环境、漫反射、镜面反射参数。实际生效的设置记录在 `run.json` 中。外部贴图另记 SHA-256。
 
-- `texture_path` 为贴图路径，相对路径从 JSON 文件所在目录解析。默认底纹由程序生成。图片左上角对应最小 X、最小 Y，向右为 +X、向下为 +Y，与内部相机一致。黑点按静止 marker 位置绘入同一张材质贴图，再按变形表面的材料坐标采样。已带黑点的图片可设置 `"texture_has_markers": true`，此时需要自行确保图中黑点与数值布局吻合。
-- `ambient_rgb`、`diffuse_rgb`、`specular_rgb` 设置环境光、漫反射和镜面反射，`shininess` 是 Blinn–Phong 高光指数。每盏方向光的 `direction` 从表面指向光源，`rgb` 是三通道强度。配置保存在 `run.json` 的 `tactile_camera.settings`，外部贴图另记 SHA-256。
-- `width_px`、`height_px` 为图像尺寸，`standoff_m` 为相机到凝胶底面的距离，`marker_diameter_m` 为静止圆点直径。
+### 实拍光学对照
 
-内部相机读取每个采样步的 FEM 接触面，从凝胶背侧用针孔模型投影。默认分辨率 320 × 240，使用三方向 RGB 照明近似和随表面变形的圆点。当前模型直接观察反光层，省略凝胶折射和外壳光路，光学参数尚未标定。
+```bash
+uv run --frozen python scripts/compare_optics.py /path/to/dataPack.npz --sensor gelsight_mini --order bgr --radius-mm 2.35 --pitch-mm 0.0295
+```
 
-- `tactile-preview.png` 并排显示初始与末帧的触觉 RGB。释放工况还会加入抬升前的采样帧。
+输入包含无标记背景 `f0`、接触图 `imgs`、像素圆心 `touch_center`（X、Y）与半径 `touch_radius`。图像按 0–255 计。依实测填写球半径和每像素毫米数。只在标注圆内用理想球面法线检查颜色响应。输出 `comparison.png` 和逐帧 `metrics.json`，报告 RGB 平均绝对误差、仅使用原背景的误差和颜色增量相关系数。该检查不覆盖凝胶力学、接触区以外的过渡或标记位移。
+
+UniVTAC 两个 640 × 480 目录内的 dataPack 和多项式表分别完全相同，不可当作两套独立设备数据。Mini 目录的 24 张标定图按 params.json 的 0.0295 mm/px 和假设球半径 2.35 mm 计算，平均绝对误差 20.23，背景基线 30.01，平均相关系数 0.732。该结果属于同源检查。GF225 的 480 × 480 资产没有配对受压照片，尚未验证实物接触颜色。
+
+### 读数
+
+- `tactile-preview.png` 并排显示初始与末帧的触觉 RGB。释放工况还会加入抬升前的采样帧。单指预览会加入峰值压缩力帧。相机投影发生重叠时，按深度选择最近三角形，涉及的帧记录在 `z_buffer_frames`。
 - `state.npz` 中的 `tactile_rgb`、`tactile_depth_m`、`tactile_depth_delta_m` 和 `tactile_normal` 共享像素坐标和采样步。深度是相机轴向距离，视野内没有表面的像素用 NaN 表示。法线朝向相机，以传感器系表达。
 - `tactile_marker_uv_px` 和 `tactile_marker_disp_px` 保存同一相机下的标记坐标和位移。相机参数记录在 `run.json`。
