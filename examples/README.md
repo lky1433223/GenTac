@@ -20,6 +20,14 @@ uv run --frozen python examples/run_experiments.py slide --sensor gf225 --shape 
 uv run --frozen python examples/run_experiments.py grasp --sensor gelsight_mini
 ```
 
+## 多形状接触
+
+以下命令运行三款传感器各 14 类压头的 FEM 和 MPM 台架对照，按同帧生成视频、按各自峰值生成接触图与 CSV。可将 `all` 改为单款传感器，或将 `univtac` 改成 `star`、`torus` 等单个形状。
+
+```bash
+uv run --frozen python examples/run_experiments.py slide --sensor all --shape univtac --review
+```
+
 ## 位移约束原型
 
 依次运行球、立方体、圆柱和楔形压头的 RGB 演示。用 `--out` 指定本次演示的结果目录。

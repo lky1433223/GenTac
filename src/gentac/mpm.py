@@ -26,7 +26,7 @@ from .bench import (
     add_housing,
     contact_height,
     run_stage,
-    stage_urdf,
+    stage_morph,
     validate_bench,
 )
 from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
@@ -395,11 +395,9 @@ def simulate(
                 tapered=housing.tapered,
             )
             gel = add_gel(scene, spec, Path(scratch) / "gel.obj")
-            stage_path = Path(scratch) / "indentation_stage.urdf"
-            stage_path.write_text(stage_urdf(radius_m, shape), encoding="utf-8")
             softness = 0.15 * _particle_size(spec)
             stage = scene.add_entity(
-                gs.morphs.URDF(file=str(stage_path), pos=(x0, y0, start_z), fixed=True),
+                stage_morph(Path(scratch), shape, radius_m, (x0, y0, start_z)),
                 material=gs.materials.Rigid(
                     coup_friction=spec.friction, coup_softness=softness
                 ),

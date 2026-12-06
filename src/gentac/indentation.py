@@ -19,6 +19,7 @@ from .bench import (
     surface_overlap,
 )
 from .contact import contact_metadata, contact_series, surface_force_map
+from .indenters import PRIMITIVES, tool_mesh
 from .markers import bind_markers, bind_surface_markers, contact_face_mask
 from .presets import get_sensor
 from .sensor import GelSpec, HousingSpec, MarkerGrid
@@ -157,6 +158,8 @@ def run(
     u = xy[:, :, 1] - xy[:, :, 0]
     v = xy[:, :, 2] - xy[:, :, 0]
     folds = np.count_nonzero(u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0] <= 0, axis=1)
+    mesh = tool_mesh(shape, radius) if shape not in PRIMITIVES else None
+    tool_size = mesh.extents.tolist() if mesh is not None else [2 * radius] * 3
     report = {
         "surface_diagnostics": {
             "max_nonpositive_xy_faces": int(folds.max()),
@@ -168,8 +171,13 @@ def run(
         "backend": "genesis-fem-sap" if backend == "fem" else "genesis-mpm-legacy",
         "sensor": sensor,
         "indenter_shape": shape,
-        "indenter_size_m": [2 * radius] * 3,
-        "overlap_method": "nearest triangle"
+        "indenter_size_m": tool_size,
+        "indenter_geometry": "procedural UniVTAC category approximation, no convexification"
+        if mesh is not None
+        else "primitive",
+        "overlap_method": "sampled lower mesh against contact triangles"
+        if mesh is not None
+        else "nearest triangle"
         if shape == "sphere"
         else "flat bottom grid, rim and surface vertices",
         "frame": "sensor",
@@ -244,9 +252,14 @@ def run(
         indenter_target_center_m=state["indenter_target_center"],
         indenter_velocity_m_s=state["indenter_velocity"],
         indenter_shape=shape,
-        indenter_size_m=[2 * radius] * 3,
+        indenter_size_m=tool_size,
         indenter_radius_m=radius,
-        indenter_height_m=2 * radius,
+        indenter_height_m=tool_size[2],
+        **(
+            {"indenter_vertices_m": mesh.vertices, "indenter_faces": mesh.faces}
+            if mesh is not None
+            else {}
+        ),
         surface_overlap_m=overlap,
         contact_offsets=offsets,
         contact_points_m=state["contact_points_m"],

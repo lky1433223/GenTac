@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .indenters import TOOLS
 from .markers import contact_face_mask
 
 WIDTH, HEIGHT, FPS = 2560, 1440, 10
@@ -23,7 +24,6 @@ SENSORS = {
     "gf225": "GF225",
     "xense_n1": "千觉  夸克 N1",
 }
-TOOLS = {"sphere": "球头", "box": "方块", "cylinder": "圆柱"}
 BACKENDS = {"genesis-fem-sap": "FEM  /  SAP", "genesis-mpm-legacy": "MPM  /  Legacy"}
 
 
@@ -289,6 +289,10 @@ def _streams(chapter):
             }
         ):
             raise ValueError("Optical views must use the same sensor design")
+    if chapter.mode != "grasp" and not np.allclose(
+        a.report["indenter_size_m"], b.report["indenter_size_m"], rtol=1e-8, atol=1e-10
+    ):
+        raise ValueError("Bench tool dimensions do not match")
     if a.force.shape != b.force.shape:
         raise ValueError("Inconsistent force map dimensions")
     if not np.array_equal(a.clock, b.clock) or not np.array_equal(
@@ -452,7 +456,17 @@ def _row(canvas, draw, s, i, y, title, accent, limits, grasp, second):
         info = f"离桌间隙   {c:+.2f} mm"
     else:
         info = f"几何交叠   {s.scene['surface_overlap_m'][i] * 1000:.3f} mm"
-    _label(draw, 1578, y + 37, info, 25, SOFT)
+    high_overlap = (
+        not grasp and s.scene["surface_overlap_m"][i] >= s.report["requested_depth_m"]
+    )
+    _label(
+        draw,
+        1578,
+        y + 37,
+        info + ("  ≥ 目标" if high_overlap else ""),
+        25,
+        "#ff9672" if high_overlap else SOFT,
+    )
     _label(
         draw,
         2495,
@@ -614,7 +628,8 @@ def _frame(chapter, streams, limits, i, number, count, report):
     if grasp:
         desc = f"目标抬升 {report['lift_target_m'] * 1000:.0f} mm    ·    最高 {report['maximum_object_rise_m'] * 1000:.2f} mm    ·    保持期最低间隙 {report['minimum_hold_clearance_m'] * 1000:.2f} mm"
     else:
-        desc = f"压头{'边长' if chapter.shape == 'box' else '直径'} {report['indenter_size_m'][0] * 1000:g} mm    ·    目标压入 {report['requested_depth_m'] * 1000:g} mm    ·    横移 {report['requested_slide_m'] * 1000:g} mm"
+        dims = " × ".join(f"{v * 1000:.2f}" for v in report["indenter_size_m"])
+        desc = f"包围盒 {dims} mm    ·    目标压入 {report['requested_depth_m'] * 1000:g} mm    ·    横移 {report['requested_slide_m'] * 1000:g} mm"
     _label(d, 2502, 42, desc, 26, SOFT, False, "rm")
     _label(d, 1920, 111, _phase(chapter.mode, t), 34, MINT, True, "rm")
     _label(
@@ -706,7 +721,9 @@ def _cover(chapters):
         354,
         "上排光栅化     /     下排路径追踪     ·     同一传感器与同一帧形变"
         if optics
-        else "台架对照 FEM 与 MPM     /     Franka 抓取对照左右指",
+        else "台架对照 FEM 与 MPM     /     Franka 抓取对照左右指"
+        if any(c.mode == "grasp" for c in chapters)
+        else f"{len({c.shape for c in chapters})} 种压头     /     上排 FEM + SAP     ·     下排 MPM + Legacy",
         40,
         SOFT,
     )

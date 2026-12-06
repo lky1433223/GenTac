@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from .indenters import PRIMITIVES, TOOLS, lower_samples, tool_mesh
 from .sensor import GelSpec, make_tapered_housing
 
 STEP_S = 0.002
@@ -18,19 +19,23 @@ STAGE_MAX_FORCE_N = 30.0
 STAGE_LINK_MASS_KG = 0.02
 
 
-SHAPES = ("sphere", "box", "cylinder")
+SHAPES = tuple(TOOLS)
 
 
 def stage_urdf(radius_m: float, shape: str = "sphere") -> str:
-    """Build an X/Z slide carrying a tool of equal half-width and half-height."""
+    """Build a slide whose tool datum lies one nominal radius above the tip."""
+    if shape not in SHAPES:
+        raise ValueError(f"Unknown indenter shape: {shape}")
     d = 2 * radius_m
     geometry = {
         "sphere": f'<sphere radius="{radius_m}"/>',
         "box": f'<box size="{d} {d} {d}"/>',
         "cylinder": f'<cylinder radius="{radius_m}" length="{d}"/>',
-    }[shape]
+    }.get(shape, '<mesh filename="tool.obj"/>')
     mr2 = STAGE_LINK_MASS_KG * radius_m**2
-    inertia = {"sphere": 0.4, "box": 2 / 3, "cylinder": 7 / 12}[shape] * mr2
+    # Both joints are prismatic. Non-primitive tools retain the carriage
+    # reference inertia, which cannot affect these translational DOFs.
+    inertia = {"sphere": 0.4, "box": 2 / 3, "cylinder": 7 / 12}.get(shape, 2 / 3) * mr2
     inertia_z = 0.5 * mr2 if shape == "cylinder" else inertia
     return f"""<robot name="indentation_stage">
       <link name="base"/>
@@ -53,6 +58,21 @@ def stage_urdf(radius_m: float, shape: str = "sphere") -> str:
     </robot>"""
 
 
+def stage_morph(
+    directory: Path, shape: str, radius: float, position: tuple[float, float, float]
+) -> Any:
+    """Load the identical unmodified surface for collision and display."""
+    import genesis as gs
+
+    path = directory / "indentation_stage.urdf"
+    options = {}
+    if shape not in PRIMITIVES:
+        tool_mesh(shape, radius).export(directory / "tool.obj", digits=12)
+        options.update(convexify=False, decimate=False, watertighten=None)
+    path.write_text(stage_urdf(radius, shape), encoding="utf-8")
+    return gs.morphs.URDF(file=str(path), pos=position, fixed=True, **options)
+
+
 def _smooth_ramp(phase: float) -> float:
     phase = min(max(phase, 0.0), 1.0)
     return phase**2 * (3 - 2 * phase)
@@ -62,6 +82,9 @@ def contact_height(spec: GelSpec, shape: str, y: float, radius: float) -> float:
     """Return tool bottom Z at first contact with the rest surface."""
     if not spec.crown_m:
         return spec.size_m[2]
+    if shape not in PRIMITIVES:
+        pts = lower_samples(shape, radius)
+        return float(np.max(spec.height_at(y + pts[:, 1]) - pts[:, 2]) - radius)
     if shape != "sphere":
         # The highest point under a flat footprint is closest to the crown.
         return float(spec.height_at(np.clip(0.0, y - radius, y + radius)))
@@ -196,27 +219,32 @@ def surface_overlap(
         )
         return max(0.0, radius - float(np.linalg.norm(nearest, axis=1).min()) / 1000)
 
-    # Sample the flat bottom, including its rim. For each ray interpolate the
-    # material surface in XY. Also include all mesh vertices under the tool.
+    # Cast vertical samples from the lower envelope of the actual tool.
+    # Box and cylinder also include all gel vertices under the footprint.
     rel = vertices - center
-    x, y = np.meshgrid(*[np.linspace(-radius, radius, 41)] * 2)
-    x, y = x.ravel(), y.ravel()
-    inside = np.max(np.abs(rel[:, :2]), axis=1) <= radius
-    if shape == "cylinder":
-        inside = np.linalg.norm(rel[:, :2], axis=1) <= radius
-        mask = x * x + y * y <= radius * radius
-        angle = np.linspace(0, 2 * np.pi, 128, endpoint=False)
-        x, y = (
-            np.r_[x[mask], radius * np.cos(angle)],
-            np.r_[y[mask], radius * np.sin(angle)],
-        )
+    if shape not in PRIMITIVES:
+        x, y, z = lower_samples(shape, radius).T
+        highest = -np.inf
+    else:
+        x, y = np.meshgrid(*[np.linspace(-radius, radius, 41)] * 2)
+        x, y = x.ravel(), y.ravel()
+        inside = np.max(np.abs(rel[:, :2]), axis=1) <= radius
+        if shape == "cylinder":
+            inside = np.linalg.norm(rel[:, :2], axis=1) <= radius
+            mask = x * x + y * y <= radius * radius
+            angle = np.linspace(0, 2 * np.pi, 128, endpoint=False)
+            x, y = (
+                np.r_[x[mask], radius * np.cos(angle)],
+                np.r_[y[mask], radius * np.sin(angle)],
+            )
+        z = np.full_like(x, -radius)
+        highest = float(np.max(rel[inside, 2], initial=-np.inf)) + radius
     # Evaluate each overlapping face independently. Folds can project multiple
     # triangles onto the same ray, in which case the highest point matters.
     tris = rel[faces]
     candidates = (tris[:, :, :2].min(axis=1) <= radius).all(axis=1) & (
         tris[:, :, :2].max(axis=1) >= -radius
     ).all(axis=1)
-    highest = float(np.max(rel[inside, 2], initial=-np.inf))
     for a, b, c in tris[candidates]:
         u, v = b - a, c - a
         det = u[0] * v[1] - u[1] * v[0]
@@ -226,8 +254,8 @@ def surface_overlap(
         wc = (u[0] * (y - a[1]) - u[1] * (x - a[0])) / det
         mask = (wb >= -1e-10) & (wc >= -1e-10) & (wb + wc <= 1 + 1e-10)
         heights = a[2] + wb[mask] * u[2] + wc[mask] * v[2]
-        highest = max(highest, float(heights.max(initial=-np.inf)))
-    return max(0.0, radius + highest)
+        highest = max(highest, float((heights - z[mask]).max(initial=-np.inf)))
+    return max(0.0, highest)
 
 
 def run_stage(

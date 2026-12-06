@@ -90,7 +90,16 @@ def _indenter_wire(
     if "indenter_center_m" not in state:
         return shape, None, None
     centers = state["indenter_center_m"] * 1000
-    if shape == "box":
+    if "indenter_vertices_m" in state:
+        import trimesh
+
+        mesh = trimesh.Trimesh(
+            state["indenter_vertices_m"] * 1000, state["indenter_faces"], process=False
+        )
+        # Keep curved contours, discard coplanar cap diagonals.
+        edges = mesh.face_adjacency_edges[mesh.face_adjacency_angles > 1e-5]
+        segments = mesh.vertices[edges]
+    elif shape == "box":
         half = state["indenter_size_m"] * 500
         corners = half * np.array(
             [[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]

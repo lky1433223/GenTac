@@ -15,7 +15,7 @@ from .bench import (
     add_table,
     contact_height,
     run_stage,
-    stage_urdf,
+    stage_morph,
     validate_bench,
 )
 from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
@@ -148,10 +148,8 @@ def simulate(
                 + radius_m
                 + (RELEASE_GAP_M if release else GAP_M)
             )
-            stage_path = Path(scratch) / "indentation_stage.urdf"
-            stage_path.write_text(stage_urdf(radius_m, shape), encoding="utf-8")
             stage = scene.add_entity(
-                gs.morphs.URDF(file=str(stage_path), pos=(x0, y0, start_z), fixed=True),
+                stage_morph(Path(scratch), shape, radius_m, (x0, y0, start_z)),
                 material=gs.materials.Rigid(coup_friction=spec.friction),
                 surface=gs.surfaces.Default(color=(0.94, 0.58, 0.24, 1.0), smooth=True)
                 if capture_camera

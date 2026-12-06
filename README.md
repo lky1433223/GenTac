@@ -54,16 +54,40 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --st
 
 ## 固定台架
 
-`scripts/run_indentation.py` 兼容旧命令，使用与 `scripts/run_bench.py` 相同的入口。默认 FEM、GelSight Mini、球形压头。用 `--shape sphere|box|cylinder` 选择球、立方体或轴向沿 Z 的圆柱。三者的包围盒边长都等于两倍 `--radius-mm`。原生相机模式下可见支撑桌面，固定外壳直接约束到世界，桌面不参与额外碰撞。`--video` 自动打开相机并生成同步视频。
+`scripts/run_indentation.py` 兼容旧命令，使用与 `scripts/run_bench.py` 相同的入口。默认 FEM、GelSight Mini、球形压头。基础压头为球、立方体和轴向沿 Z 的圆柱。也可用下表中的名称选择复杂压头。原生相机模式下可见支撑桌面，固定外壳直接约束到世界，桌面不参与额外碰撞。`--video` 自动打开相机并生成同步视频。
 
-`--depth-mm` 控制压头的目标压入量，默认 0.5 mm。`--radius-mm` 和 `--hydroelastic-modulus-pa` 分别设置压头半宽和仅 FEM 可用的 SAP 凝胶接触模量，默认 3 mm 和 2 MPa。`--steps` 和 `--save-every` 控制仿真与采样。每次运行写入独立的 `output/indent-*/`，可用 `--out` 指定目录，已有目录须显式加 `--overwrite` 才能复用。
+`--depth-mm` 控制压头的目标压入量，默认 0.5 mm。`--radius-mm` 和 `--hydroelastic-modulus-pa` 分别设置压头名义半径和仅 FEM 可用的 SAP 凝胶接触模量，默认 3 mm 和 2 MPa。`--steps` 和 `--save-every` 控制仿真与采样。每次运行写入独立的 `output/indent-*/`，可用 `--out` 指定目录，已有目录须显式加 `--overwrite` 才能复用。
 
-压头由固定基座上的 X/Z 滑动关节做位置控制。`--slide-mm 1` 会在压入并保持 Z 目标后沿 +X 横拖 1 mm，负值沿 −X，默认 0。接触载荷会影响关节的实际位置。滑台等效质量和控制增益是暂定值，记录在 `run.json`。`state.npz` 保存实际压头中心 `indenter_center_m`、目标压头中心 `indenter_target_center_m` 和实际速度 `indenter_velocity_m_s`。
+压头由固定基座上的 X/Z 滑动关节做位置控制。`--slide-mm 1` 会在压入并保持 Z 目标后沿 +X 横拖 1 mm，负值沿 −X，默认 0。接触载荷会影响关节的实际位置。滑台等效质量和控制增益是暂定值，记录在 `run.json`。`state.npz` 保存实际压头基准点 `indenter_center_m`、目标基准点 `indenter_target_center_m` 和实际速度 `indenter_velocity_m_s`。
 
 - `state.npz` 包含时序 `surface_xyz_m`、共享三角面索引 `surface_faces`、`marker_id`、`marker_xyz_m` 和 `marker_disp_m`。坐标均为传感器局部坐标，单位为米。标记用同一组重心权重跟踪表面材料点。
 - `run.json` 记录材料、挂载、目标深度和诊断结果。`surface_overlap_m` 根据球心到变形后三角表面的最近距离计算，记录与球面的交叠深度。平底压头则以底面网格、边缘及覆盖范围内的顶点估算最大交叠。
 
 台架采用预设凝胶和刚性外壳。外壳固定于世界系，顶面为传感器的 `z = 0`，凝胶底面固定在外壳上。当前外壳只通过粘接约束支撑凝胶，外壳碰撞关闭。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
+
+### UniVTAC 形状对照
+
+本机短程台架结果（下述 `slide --shape univtac` 预设）：84 组均产生载荷并在末帧卸载，81 组在横滑的 4 个内部采样点均受载。MPM 四面体在 Mini、GF225、N1 分别仅有 3、1、3 个采样点受载。最大几何交叠达到或超过目标压入量的有 15 组，均为 MPM（Mini 2、GF225 12、N1 1）。这些结果用于筛查接触问题，尚无对应实物精度验证。
+
+形状名参考 [UniVTAC 的 14 个接触类别](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/encoder/dataloader.py#L116)。本地未提供对应的 `Bar_*.usd`，下列几何由 GenTac 参数化重建，尺寸与朝向均为实验假设。实验使用固定台架的 Z 向压入和 X 向滑动，未复现 UniVTAC 的夹持旋转轨迹。
+
+| `--shape` | 接触几何 |
+| --- | --- |
+| `star`、`cross`、`s`、`pacman` | 五角星、十字、S 形、带 72° 缺口的圆盘 |
+| `circle_shell`、`cubehole`、`torus` | 平底圆筒、方形通孔方框、圆截面圆环体。前两者的内外尺寸比为 0.56，圆环体管半径为 0.30 R |
+| `line`、`doubleslope`、`tetrahedron` | 沿 X 的窄条、沿 X 的双斜面棱、顶点朝下的四面体 |
+| `sphere`、`hemisphere`、`cylinder`、`cuboid` | 球、半球、圆柱和长方体。另保留原有正方体 `box` |
+
+R 由 `--radius-mm` 给定。基准点在最低点上方 R 的高度，不一定是质心。基础三形状使用 Genesis 图元，其他形状用同一份闭合三角网格做显示与碰撞，关闭凸化、简化和自动修补。两滑动关节均不允许转动，沿用滑台等效质量。新增网格存档含局部 `indenter_vertices_m`、`indenter_faces` 和实际包围盒尺寸 `indenter_size_m`。曲面初始接触高度与交叠估计在压头朝下的三角面采样，保留中空区。网格交叠按 Z 方向计，球体按径向计。
+
+```bash
+uv run --frozen python scripts/run_bench.py --sensor gelsight_mini --backend fem --shape star --radius-mm 4.5 --depth-mm 0.5 --slide-mm 1 --steps 40 --save-every 2 --release --video
+uv run --frozen python examples/run_experiments.py slide --shape univtac --sensor all --review
+```
+
+批量入口省略 `--shape` 保持原三种图元，`all` 运行全部 15 种，`univtac` 运行表中 14 种。专用对照预设为 R = 4.5 mm、40 步、隔 2 步采样。Mini 和 N1 压入 0.5 mm，GF225 压入 0.3 mm。`slide` 增加 1 mm 横移，`press` 只压入与释放。批处理检查采样峰值压缩力大于 1 µN，释放后末帧合力小于 1 µN。通过只表示产生及解除载荷。尖端、窄边或小孔可能接近网格尺度，需结合几何交叠和形变读数判断可信度。
+
+`--review` 需要两个后端，自动记录原生相机并在 `video/` 下生成带章节的 MP4、每款传感器的接触图和 `contacts.csv`。也可以用 `scripts/render_review.py <manifest.json> --shape-report` 从已有台架清单导出。接触图选择各后端自己的峰值帧，将原始点载荷的压缩分量按压头局部 XY 分到覆盖 ±1.25 R 的 36 × 36 网格，逐图平方根映射。右图为相机中央区域三倍差分。视频按同一仿真步对齐。CSV 中 `closest_loaded_radius_mm` 只统计载荷模长超过 1 µN 的点，`overlap_ge_target` 标记最大几何交叠达到目标压入量的工况，便于筛查。橙红色数字表示交叠达到目标值。`slide_samples` 统计目标 X 严格处于起止位置之间的采样帧，`loaded_slide_samples` 统计其中压缩合力超过 1 µN 的帧。两者不等提示横移中存在弱接触或失载。
 
 ## Franka 双指实验
 
