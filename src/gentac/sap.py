@@ -10,6 +10,8 @@ from numpy.typing import NDArray
 from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
 
 STEP_S = 0.002
+SUBSTEPS = 2
+SAP_ITERATIONS = 12
 GAP_M = 0.0001
 STAGE_KP = 40_000.0
 STAGE_KV = 60.0
@@ -45,6 +47,28 @@ def _smooth_ramp(phase: float) -> float:
     return phase**2 * (3 - 2 * phase)
 
 
+def _sample_contacts(scene: gs.Scene) -> tuple[NDArray, NDArray]:
+    """Read the last substep's rigid–FEM contact centroids and forces on the gel."""
+    # Genesis 1.4.6 RigidFemTriTetContactHandler.add_Jt_x applies +basis @ gamma
+    # to FEM and its negative to the rigid body. Only the sphere collides here.
+    handler = scene.sim.coupler.rigid_fem_contact
+    count = int(handler.n_contact_pairs[None])
+    if count == 0:
+        return np.empty((0, 3)), np.empty((0, 3))
+    if count > handler.max_contact_pairs:
+        raise RuntimeError("SAP contact buffer overflow")
+    pairs = handler.contact_pairs
+    basis = np.stack(
+        [
+            axis.to_numpy()[:count]
+            for axis in (pairs.tangent0, pairs.tangent1, pairs.normal)
+        ],
+        axis=2,
+    )
+    impulse = np.einsum("nij,nj->ni", basis, pairs.sap_info.gamma.to_numpy()[:count])
+    return pairs.contact_pos.to_numpy()[:count].copy(), impulse / (STEP_S / SUBSTEPS)
+
+
 def simulate(
     spec: GelSpec,
     *,
@@ -56,6 +80,8 @@ def simulate(
     capture_camera: bool = False,
     housing: HousingSpec = MINI_HOUSING,
     slide_m: float = 0.0,
+    offset_m: tuple[float, float] = (0.0, 0.0),
+    release: bool = False,
 ) -> dict[str, NDArray]:
     """Return a sphere-press trajectory in the fixed sensor frame.
 
@@ -75,8 +101,13 @@ def simulate(
         raise ValueError(
             "Indentation must be positive and smaller than the gel thickness and sphere radius"
         )
-    if not np.isfinite(slide_m) or abs(slide_m) + radius_m > width / 2:
-        raise ValueError("Slide must keep the sphere footprint within the gel along X")
+    x0, y0 = offset_m
+    if (
+        not np.isfinite((x0, y0, slide_m)).all()
+        or max(abs(x0), abs(x0 + slide_m)) + radius_m > width / 2
+        or abs(y0) + radius_m > length / 2
+    ):
+        raise ValueError("The entire sphere footprint must stay within the gel")
     if hydroelastic_modulus_pa <= 0:
         raise ValueError("Hydroelastic modulus must be positive")
 
@@ -98,7 +129,7 @@ def simulate(
             if capture_camera
             else None,
             sim_options=gs.options.SimOptions(
-                dt=STEP_S, substeps=2, gravity=(0.0, 0.0, 0.0)
+                dt=STEP_S, substeps=SUBSTEPS, gravity=(0.0, 0.0, 0.0)
             ),
             fem_options=gs.options.FEMOptions(
                 use_implicit_solver=True,
@@ -113,6 +144,7 @@ def simulate(
                 fem_floor_contact_type="none",
                 rigid_rigid_contact_type="none",
                 sap_taud=0.001,
+                n_sap_iterations=SAP_ITERATIONS,
                 # The absolute solver tolerances otherwise swallow millimeter-scale impulses.
                 sap_convergence_atol=1e-14,
                 pcg_threshold=1e-14,
@@ -153,9 +185,7 @@ def simulate(
             stage_path = Path(scratch) / "indentation_stage.urdf"
             stage_path.write_text(_stage_urdf(radius_m), encoding="utf-8")
             stage = scene.add_entity(
-                gs.morphs.URDF(
-                    file=str(stage_path), pos=(0.0, 0.0, start_z), fixed=True
-                ),
+                gs.morphs.URDF(file=str(stage_path), pos=(x0, y0, start_z), fixed=True),
                 material=gs.materials.Rigid(coup_friction=spec.friction),
                 surface=gs.surfaces.Default(color=(0.94, 0.58, 0.24, 1.0), smooth=True)
                 if capture_camera
@@ -196,27 +226,37 @@ def simulate(
 
             frames = [rest]
             centers = [sphere.get_pos().detach().cpu().numpy().reshape(3).copy()]
-            target_centers = [np.array([0.0, 0.0, start_z])]
+            target_centers = [np.array([x0, y0, start_z])]
             velocities = [np.zeros(3)]
             frame_steps = [0]
+            contact_points, contact_forces = [], []
+            offsets = [0, 0]  # Initial state is separated by GAP_M.
             camera_frames = []
             if camera is not None:
                 camera_frames.append(np.asarray(camera.render(rgb=True)[0]).copy())
             for step in range(1, steps + 1):
-                fraction = step / steps
+                fraction = step / steps / (0.7 if release else 1.0)
                 press = _smooth_ramp(fraction / (0.45 if slide_m else 0.8))
+                if release:
+                    press -= _smooth_ramp((step / steps - 0.7) / 0.2)
                 travel = (depth_m + GAP_M) * press
                 lateral = slide_m * _smooth_ramp((fraction - 0.55) / 0.30)
                 stage.control_dofs_position([lateral, -travel], dofs)
                 scene.step()
                 if step % save_every == 0 or step == steps:
+                    points, forces = _sample_contacts(scene)
+                    contact_points.append(points)
+                    contact_forces.append(forces)
+                    offsets.append(offsets[-1] + len(points))
                     frames.append(
                         gel.get_state().pos.detach().cpu().numpy().reshape(-1, 3).copy()
                     )
                     centers.append(
                         sphere.get_pos().detach().cpu().numpy().reshape(3).copy()
                     )
-                    target_centers.append(np.array([lateral, 0.0, start_z - travel]))
+                    target_centers.append(
+                        np.array([x0 + lateral, y0, start_z - travel])
+                    )
                     vx, vz = (
                         stage.get_dofs_velocity(dofs).detach().cpu().numpy().reshape(2)
                     )
@@ -233,7 +273,7 @@ def simulate(
     indenter_center = np.stack(centers)
     if not (np.isfinite(positions).all() and np.isfinite(indenter_center).all()):
         raise RuntimeError("The SAP indentation produced non-finite positions")
-    if np.max(np.linalg.norm(positions[-1] - rest, axis=1)) < 1e-9:
+    if np.max(np.linalg.norm(positions - rest, axis=-1)) < 1e-9:
         raise RuntimeError("The SAP indentation produced no measurable gel response")
 
     state = {
@@ -242,6 +282,9 @@ def simulate(
         "positions": positions,
         "step": np.asarray(frame_steps),
         "time_s": STEP_S * np.asarray(frame_steps),
+        "contact_offsets": np.asarray(offsets),
+        "contact_points_m": np.concatenate(contact_points),
+        "contact_forces_n": np.concatenate(contact_forces),
         "indenter_center": indenter_center,
         "indenter_target_center": np.stack(target_centers),
         "indenter_velocity": np.stack(velocities),

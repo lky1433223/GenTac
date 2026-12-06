@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import asdict
+from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,6 +10,7 @@ import numpy as np
 from PIL import Image
 from trimesh.triangles import closest_point
 
+from .contact import contact_readings
 from .markers import bind_markers
 from .sensor import (
     MINI_GEL,
@@ -20,6 +22,7 @@ from .sensor import (
 )
 from .tactile_camera import CameraSpec, render_tactile
 
+DEFAULT_CAMERA = CameraSpec()
 DEFAULT_RADIUS_M = 0.003
 DEFAULT_HYDROELASTIC_MODULUS_PA = 2_000_000.0
 _PRESET_REFERENCE = (
@@ -42,7 +45,11 @@ def run(
     capture_camera: bool = False,
     housing: HousingSpec = MINI_HOUSING,
     slide_m: float = 0.0,
-    tactile_camera: CameraSpec | None = None,
+    tactile_camera: CameraSpec | None = DEFAULT_CAMERA,
+    force_resolution: tuple[int, int] = (32, 24),
+    reference_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    offset_m: tuple[float, float] = (0.0, 0.0),
+    release: bool = False,
 ) -> dict:
     """Simulate a fixed, world-aligned sensor and save its surface and marker trajectories."""
     if not np.isfinite(depth_m) or not 0 < depth_m < gel.size_m[2]:
@@ -58,12 +65,21 @@ def run(
     if output.exists() and not output.is_dir():
         raise NotADirectoryError(output)
 
+    if len(force_resolution) != 2 or any(
+        not isinstance(n, int) or n < 1 for n in force_resolution
+    ):
+        raise ValueError("Force map width and height must be positive integers")
+    if np.shape(reference_m) != (3,) or not np.isfinite(reference_m).all():
+        raise ValueError("Wrench reference must be a finite 3D point")
     # Load Genesis after argument checks, so CLI help works without initializing the solver.
     from .sap import (
+        SAP_ITERATIONS,
         STAGE_KP,
         STAGE_KV,
         STAGE_LINK_MASS_KG,
         STAGE_MAX_FORCE_N,
+        STEP_S,
+        SUBSTEPS,
         simulate,
     )
 
@@ -78,7 +94,21 @@ def run(
         capture_camera=capture_camera,
         housing=housing,
         slide_m=slide_m,
+        offset_m=offset_m,
+        release=release,
     )
+    offsets = state["contact_offsets"]
+    readings = [
+        contact_readings(
+            state["contact_points_m"][i:j],
+            state["contact_forces_n"][i:j],
+            gel.size_m,
+            force_resolution,
+            reference_m,
+        )
+        for i, j in pairwise(offsets)
+    ]
+    loads = {key: np.stack([frame[key] for frame in readings]) for key in readings[0]}
     rest, positions = state["rest"], state["positions"]
     faces, marker_faces, marker_weights = bind_markers(
         rest, state["tets"], markers_rest
@@ -132,7 +162,26 @@ def run(
         else None,
         "preset_assumptions": "planar gel, bottom-only bonding, marker margin, and uncalibrated mechanical properties",
         "requested_depth_m": depth_m,
+        "steps": steps,
+        "step_s": STEP_S,
+        "save_every": save_every,
         "requested_slide_m": slide_m,
+        "offset_m": offset_m,
+        "release": release,
+        "contact": {
+            "source": "Genesis 1.4.6 rigid-FEM SAP gamma on gel / last substep duration",
+            "substep_s": STEP_S / SUBSTEPS,
+            "sap_iterations": SAP_ITERATIONS,
+            "resolution_wh": force_resolution,
+            "map_axes": "columns +X, rows +Y, rest XY footprint, edge clamped",
+            "channels": ["Fx_N", "Fy_N", "Fz_N"],
+            "wrench_channels": ["Fx_N", "Fy_N", "Fz_N", "Mx_Nm", "My_Nm", "Mz_Nm"],
+            "reference_m": reference_m,
+            "peak_compression_n": float(np.max(-loads["contact_wrench"][:, 2])),
+            "peak_tangential_n": float(
+                np.linalg.norm(loads["contact_wrench"][:, :2], axis=1).max()
+            ),
+        },
         "actual_final_depth_m": float(gel.size_m[2] + radius - centers[-1, 2]),
         "actual_final_slide_m": float(centers[-1, 0] - centers[0, 0]),
         "sphere_radius_m": radius,
@@ -147,36 +196,83 @@ def run(
         "max_marker_in_plane_m": peak_marker_xy,
         "max_surface_overlap_m": max(overlap),
     }
-    tactile = {}
-    if tactile_camera is not None:
-        tactile, report["tactile_camera"] = render_tactile(
-            surface_rest, surface_xyz, surface_faces, markers_xyz, tactile_camera
+    arrays = dict(
+        step=state["step"],
+        time_s=state["time_s"],
+        surface_rest_m=surface_rest,
+        surface_xyz_m=surface_xyz,
+        surface_faces=surface_faces,
+        marker_id=np.arange(len(markers_rest)),
+        marker_rest_m=markers_xyz[0],
+        marker_xyz_m=markers_xyz,
+        marker_disp_m=marker_disp,
+        indenter_center_m=centers,
+        indenter_target_center_m=state["indenter_target_center"],
+        indenter_velocity_m_s=state["indenter_velocity"],
+        indenter_radius_m=radius,
+        surface_overlap_m=overlap,
+        contact_offsets=offsets,
+        contact_points_m=state["contact_points_m"],
+        contact_forces_n=state["contact_forces_n"],
+        wrench_reference_m=reference_m,
+        **loads,
+        **({"camera_rgb": state["camera_rgb"]} if capture_camera else {}),
+    )
+    return _save_run(output, arrays, report, tactile_camera, overwrite)
+
+
+def rerender(
+    source: Path, output: Path, camera: CameraSpec, *, overwrite: bool = False
+) -> dict:
+    """Render saved geometry with new optics, preserving all physical readings."""
+    if output.resolve() == source.resolve():
+        raise ValueError(
+            "Choose a separate output directory to preserve the source run"
         )
+    if output.exists() and not overwrite:
+        raise FileExistsError(f"{output} already exists. Pass --overwrite to reuse it.")
+    report = json.loads((source / "run.json").read_text(encoding="utf-8"))
+    report["rendered_from"] = str(source.resolve())
+    with np.load(source / "state.npz", allow_pickle=False) as saved:
+        arrays = {
+            key: saved[key] for key in saved.files if not key.startswith("tactile_")
+        }
+    return _save_run(output, arrays, report, camera, overwrite)
+
+
+def _save_run(
+    output: Path, arrays: dict, report: dict, camera: CameraSpec | None, overwrite: bool
+) -> dict:
+    if camera is not None:
+        tactile, report["tactile_camera"] = render_tactile(
+            arrays["surface_rest_m"],
+            arrays["surface_xyz_m"],
+            arrays["surface_faces"],
+            arrays["marker_xyz_m"],
+            camera,
+            marker_rest=arrays["marker_rest_m"],
+        )
+        arrays.update(tactile)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp:
         staging = Path(temp)
-        np.savez_compressed(
-            staging / "state.npz",
-            step=state["step"],
-            time_s=state["time_s"],
-            surface_rest_m=surface_rest,
-            surface_xyz_m=surface_xyz,
-            surface_faces=surface_faces,
-            marker_id=np.arange(len(markers_rest)),
-            marker_rest_m=markers_xyz[0],
-            marker_xyz_m=markers_xyz,
-            marker_disp_m=marker_disp,
-            indenter_center_m=centers,
-            indenter_target_center_m=state["indenter_target_center"],
-            indenter_velocity_m_s=state["indenter_velocity"],
-            indenter_radius_m=radius,
-            surface_overlap_m=overlap,
-            **({"camera_rgb": state["camera_rgb"]} if capture_camera else {}),
-            **tactile,
-        )
-        if tactile_camera is not None:
-            rgb = tactile["tactile_rgb"]
-            Image.fromarray(np.concatenate((rgb[0], rgb[-1]), axis=1)).save(
+        np.savez_compressed(staging / "state.npz", **arrays)
+        if camera is not None:
+            rgb = arrays["tactile_rgb"]
+            indices = [0, len(rgb) - 1]
+            if report.get("release"):
+                # The final frame has no contact. Include the loaded frame just
+                # before withdrawal so the preview also shows shear.
+                loaded = (
+                    np.searchsorted(
+                        arrays["step"], 0.7 * arrays["step"][-1], side="right"
+                    )
+                    - 1
+                )
+                if loaded > 0:
+                    indices.insert(1, int(loaded))
+            report["tactile_camera"]["preview_frames"] = indices
+            Image.fromarray(np.concatenate(rgb[indices], axis=1)).save(
                 staging / "tactile-preview.png"
             )
         (staging / "run.json").write_text(

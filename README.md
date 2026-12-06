@@ -1,6 +1,6 @@
 # GenTac
 
-基于 Genesis 1.4.6 的视触觉仿真。固定台架以 GelSight Mini 的公开仿真配置为尺寸参考，通过原生 FEM + SAP 接触求解球形压头和凝胶的相互作用。输出凝胶表面几何和表面标记的三维运动。
+基于 Genesis 1.4.6 的视触觉仿真。固定台架以 GelSight Mini 的公开仿真配置为尺寸参考，通过原生 FEM + SAP 接触求解球形压头和凝胶的相互作用。默认同步输出三维表面、深度、触觉 RGB、标记轨迹、三分量接触力图和六维力。
 
 ## 目录结构
 
@@ -73,14 +73,36 @@ uv run --frozen python scripts/plot_indentation.py output/<run-id> --combined
 
 `--combined` 将 Genesis 相机和材质贴图放在上排，FEM 三维重建和俯视位移图放在下排，合成为一个同步视频 `combined-video/indentation-combined.mp4`。同样支持 `--texture`。
 
-### 内部触觉相机
+## 接触力图与六维力
 
 ```bash
-uv run --frozen python scripts/run_indentation.py --tactile-camera
+uv run --frozen python scripts/run_indentation.py --offset-mm 1 2 --slide-mm 1 --release --steps 150 --save-every 5 --force-resolution 48 36 --reference-mm 0 0 4.5
 ```
+
+`--offset-mm X Y` 设置起始球心的平面偏移。横拖距离相对于起始球心。加 `--release` 后，前 70% 的时间完成压入和可选横拖，随后 20% 抬回初始高度，最后 10% 保持。采样间隔应足够小以覆盖受载阶段。
+
+- `contact_force_map_n` 的形状为 (帧数, 高, 宽, 3)。`--force-resolution 宽 高` 默认 32 × 24，独立于相机。每格累加作用在凝胶上的力，单位 N。按静止平板的两条切向 +X、+Y 和法向 +Z 排列，压缩为负 Z。网格覆盖静止凝胶的 XY 范围，列沿 +X，行沿 +Y。按当前接触位置归格，越界点计入边缘格。没有接触时全零。
+- `contact_wrench` 每帧依次给出 Fx、Fy、Fz（N）和 Mx、My、Mz（N·m）。`--reference-mm X Y Z` 指定传感器系参考点，默认外壳顶面中心 (0, 0, 0)，按米保存为 `wrench_reference_m`。力矩直接累加每个接触点相对参考点的位置与力的叉积，不受网格分辨率影响。
+- 第 i 帧的接触点用 `a, b = state["contact_offsets"][i:i+2]` 定位，读取 `contact_points_m[a:b]` 和 `contact_forces_n[a:b]`。点是 SAP 三角形与四面体相交区域的质心，随接触变化，没有稳定材料 ID。
+- 每个采样步取最后一个物理子步的 SAP 接触冲量，转到传感器系后除以子步时长 0.001 s。它表示该子步内的平均力，未跨采样间隔做平均。读取依赖 Genesis 1.4.6 内部字段，升级时需重新核对。材料、滑台和接触参数尚未标定，纯压入也可能出现横向力波动。
+
+## 内部触觉相机
+
+```bash
+uv run --frozen python scripts/run_indentation.py --optics examples/optics.json
+uv run --frozen python scripts/render_tactile.py output/<run-id> --optics examples/optics.json
+```
+
+默认开启内部相机，`--no-tactile-camera` 可跳过成像。外部调试相机仍由 `--camera` 单独控制。第二条命令读取已有运行目录，在独立目录保存更新后的完整结果，不启动 Genesis。旧运行中缺少的力读数无法通过重渲染补回。
+
+复制 `examples/optics.json` 即可修改光学参数，缺省字段使用内置值。
+
+- `texture_path` 为贴图路径，相对路径从 JSON 文件所在目录解析。默认底纹由程序生成。图片左上角对应最小 X、最小 Y，向右为 +X、向下为 +Y，与内部相机一致。黑点按静止 marker 位置绘入同一张材质贴图，再按变形表面的材料坐标采样。已带黑点的图片可设置 `"texture_has_markers": true`，此时需要自行确保图中黑点与数值布局吻合。
+- `ambient_rgb`、`diffuse_rgb`、`specular_rgb` 设置环境光、漫反射和镜面反射，`shininess` 是 Blinn–Phong 高光指数。每盏方向光的 `direction` 从表面指向光源，`rgb` 是三通道强度。配置保存在 `run.json` 的 `tactile_camera.settings`，外部贴图另记 SHA-256。
+- `width_px`、`height_px` 为图像尺寸，`standoff_m` 为相机到凝胶底面的距离，`marker_diameter_m` 为静止圆点直径。
 
 内部相机读取每个采样步的 FEM 接触面，从凝胶背侧用针孔模型投影。默认分辨率 320 × 240，使用三方向 RGB 照明近似和随表面变形的圆点。当前模型直接观察反光层，省略凝胶折射和外壳光路，光学参数尚未标定。
 
-- `tactile-preview.png` 并排显示初始与末帧的触觉 RGB。
+- `tactile-preview.png` 并排显示初始与末帧的触觉 RGB。释放工况还会加入抬升前的采样帧。
 - `state.npz` 中的 `tactile_rgb`、`tactile_depth_m`、`tactile_depth_delta_m` 和 `tactile_normal` 共享像素坐标和采样步。深度是相机轴向距离，视野内没有表面的像素用 NaN 表示。法线朝向相机，以传感器系表达。
 - `tactile_marker_uv_px` 和 `tactile_marker_disp_px` 保存同一相机下的标记坐标和位移。相机参数记录在 `run.json`。

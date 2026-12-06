@@ -1,0 +1,15 @@
+{
+  "width_px": 320,
+  "height_px": 240,
+  "standoff_m": 0.020,
+  "marker_diameter_m": 0.0007,
+  "ambient_rgb": [0.16, 0.16, 0.16],
+  "diffuse_rgb": [0.7, 0.7, 0.7],
+  "specular_rgb": [0.18, 0.18, 0.18],
+  "shininess": 18,
+  "lights": [
+    {"direction": [0.9, 0, -0.55], "rgb": [1, 0.1, 0.05]},
+    {"direction": [-0.45, 0.78, -0.55], "rgb": [0.05, 1, 0.1]},
+    {"direction": [-0.45, -0.78, -0.55], "rgb": [0.1, 0.05, 1]}
+  ]
+}

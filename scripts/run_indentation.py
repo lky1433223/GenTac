@@ -1,7 +1,7 @@
 """Run sphere indentation on the fixed GenTac bench and save sensor-frame outputs."""
 
 import argparse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from gentac.indentation import (
@@ -34,11 +34,37 @@ def main() -> None:
     )
     parser.add_argument(
         "--tactile-camera",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Export internal tactile RGB and geometry (default enabled)",
+    )
+    parser.add_argument("--optics", type=Path, help="Internal camera and lighting JSON")
+    parser.add_argument(
+        "--force-resolution",
+        nargs=2,
+        type=int,
+        default=(32, 24),
+        metavar=("WIDTH", "HEIGHT"),
+    )
+    parser.add_argument(
+        "--reference-mm",
+        nargs=3,
+        type=float,
+        default=(0, 0, 0),
+        metavar=("X", "Y", "Z"),
+    )
+    parser.add_argument(
+        "--offset-mm", nargs=2, type=float, default=(0, 0), metavar=("X", "Y")
+    )
+    parser.add_argument(
+        "--release",
         action="store_true",
-        help="Export internal tactile RGB and geometry",
+        help="Withdraw in the final 30%% of the trajectory",
     )
     args = parser.parse_args()
-    run_id = datetime.now(timezone.utc).strftime("indent-%Y%m%dT%H%M%S%fZ")
+    if args.optics and not args.tactile_camera:
+        parser.error("--optics requires the tactile camera")
+    run_id = datetime.now(UTC).strftime("indent-%Y%m%dT%H%M%S%fZ")
     output = (
         args.out
         if args.out
@@ -55,15 +81,24 @@ def main() -> None:
             hydroelastic_modulus_pa=args.hydroelastic_modulus_pa,
             overwrite=args.overwrite,
             capture_camera=args.camera,
-            tactile_camera=CameraSpec() if args.tactile_camera else None,
+            tactile_camera=(
+                CameraSpec.from_json(args.optics) if args.optics else CameraSpec()
+            )
+            if args.tactile_camera
+            else None,
+            force_resolution=tuple(args.force_resolution),
+            reference_m=tuple(v / 1000 for v in args.reference_mm),
+            offset_m=tuple(v / 1000 for v in args.offset_mm),
+            release=args.release,
         )
-    except (ValueError, FileExistsError, NotADirectoryError) as exc:
+    except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(
         f"{output.resolve()}\n"
         f"Surface down: {1e3 * report['max_surface_down_m']:.3f} mm, "
         f"marker in-plane: {1e3 * report['max_marker_in_plane_m']:.3f} mm, "
-        f"surface overlap: {1e3 * report['max_surface_overlap_m']:.3f} mm"
+        f"surface overlap: {1e3 * report['max_surface_overlap_m']:.3f} mm, "
+        f"peak compression: {report['contact']['peak_compression_n']:.4f} N"
     )
 
 
