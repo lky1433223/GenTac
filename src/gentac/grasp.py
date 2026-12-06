@@ -1,0 +1,727 @@
+"""Grasp, lift, hold and release a free block with two Franka tactile pads."""
+
+import json
+from dataclasses import asdict, replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
+
+import genesis as gs
+import numpy as np
+
+from .bench import STEP_S, _smooth_ramp
+from .contact import contact_metadata, contact_series
+from .indentation import _save_run
+from .markers import bind_markers, bind_surface_markers
+from .presets import get_sensor
+from .sap import SAP_ITERATIONS, SUBSTEPS
+from .sensor import make_gel_mesh
+from .tactile_camera import CameraSpec
+
+_ROBOT_ASSET = "xml/franka_emika_panda/panda_no_tendon.xml"
+_FINGERS = ("left_finger", "right_finger")
+_SIDES = ("left", "right")
+_FINGER_OFFSET = np.array([0.0, -0.001, 0.043])
+# Pad axes in the authored finger frames, with +Z into the grip gap.
+_FINGER_ROTATION = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+_OPEN_M = 0.024
+_APPROACH_M = 0.012
+_PHASE_END = {
+    "approach": 0.10,
+    "close": 0.30,
+    "lift": 0.56,
+    "hold": 0.70,
+    "release": 0.84,
+}
+_BLOCK_SIZE_M = (0.022, 0.031, 0.038)
+_BLOCK_CENTER_M = (0.48, 0.0, _BLOCK_SIZE_M[2] / 2)
+_BLOCK_DENSITY = 350.0
+_OBJECT_COUP_SOFTNESS_M = 0.0003
+_FEM_SURFACE_GRID = 9
+_GRASP_HYDROELASTIC_MODULUS_PA = 35_000.0
+_JOINT_START = np.array([0.0, 0.3, 0.0, -2.1, 0.0, 2.4, 0.7854, _OPEN_M, _OPEN_M])
+_HAND_QUAT = (0.0, 1.0, 0.0, 0.0)
+
+
+def _numpy(tensor):
+    return tensor.detach().cpu().numpy().copy()
+
+
+def _pose(link):
+    return _numpy(link.get_pos()), gs.utils.geom.quat_to_R(_numpy(link.get_quat()))
+
+
+def _sensor_pose(link):
+    position, rotation = _pose(link)
+    return position + rotation @ _FINGER_OFFSET, rotation @ _FINGER_ROTATION
+
+
+def _robot_asset(directory, gel, housing):
+    asset = Path(gs.__file__).parent / "assets" / _ROBOT_ASSET
+    model = ElementTree.parse(asset)
+    model.getroot().find("compiler").set("meshdir", str(asset.parent / "assets"))
+    width, length, _ = housing.size_m(gel)
+    thickness = min(housing.thickness_m, 0.006)
+    for name in _FINGERS:
+        finger = model.getroot().find(f".//body[@name='{name}']")
+        # The compact carrier is fixed in the authored finger link frame.
+        center = _FINGER_OFFSET.copy()
+        center[1] += thickness / 2
+        center[2] += housing.center_y_m
+        ElementTree.SubElement(
+            finger,
+            "geom",
+            type="box",
+            size=f"{width / 2} {thickness / 2} {length / 2}",
+            pos=" ".join(map(str, center)),
+            rgba="0.24 0.29 0.38 1",
+            contype="0",
+            conaffinity="0",
+            group="2",
+            mass="0",
+        )
+    path = directory / "franka_tactile.xml"
+    model.write(path, encoding="unicode")
+    return path, thickness
+
+
+def _add_robot(scene, path):
+    return scene.add_entity(
+        gs.morphs.MJCF(file=str(path), collision=False),
+        material=gs.materials.Rigid(needs_coup=False, gravity_compensation=1.0),
+        name="franka",
+    )
+
+
+def _plan(path, lift_m):
+    scene = gs.Scene(show_viewer=False, renderer=None)
+    try:
+        robot = _add_robot(scene, path)
+        scene.build()
+        hand = robot.get_link("hand")
+        hand_z = _BLOCK_CENTER_M[2] + 0.0584 + _FINGER_OFFSET[2]
+        waypoints = []
+        seed = _JOINT_START
+        for height in (hand_z + _APPROACH_M, hand_z, hand_z + lift_m):
+            seed, error = robot.inverse_kinematics(
+                hand,
+                pos=[*_BLOCK_CENTER_M[:2], height],
+                quat=_HAND_QUAT,
+                init_qpos=seed,
+                max_samples=4,
+                max_solver_iters=100,
+                return_error=True,
+            )
+            if np.linalg.norm(_numpy(error)) > 1e-3:
+                raise RuntimeError("Franka could not reach the grasp waypoint")
+            waypoint = _numpy(seed)
+            waypoint[-2:] = _OPEN_M
+            waypoints.append(waypoint)
+        robot.set_qpos(waypoints[0])
+        poses = [_sensor_pose(robot.get_link(name)) for name in _FINGERS]
+        return waypoints, poses
+    finally:
+        scene.destroy()
+
+
+def _sample_fem(scene, gels, object_link):
+    """Read last-substep SAP contact points and separate them by FEM element."""
+    handler = scene.sim.coupler.rigid_fem_contact
+    count = int(handler.n_contact_pairs[None])
+    if count > handler.max_contact_pairs:
+        raise RuntimeError("SAP contact buffer overflow")
+    if not count:
+        return [(np.empty((0, 3)), np.empty((0, 3))) for _ in gels]
+    pairs = handler.contact_pairs
+    basis = np.stack(
+        [
+            axis.to_numpy()[:count]
+            for axis in (pairs.tangent0, pairs.tangent1, pairs.normal)
+        ],
+        axis=2,
+    )
+    impulses = np.einsum("nij,nj->ni", basis, pairs.sap_info.gamma.to_numpy()[:count])
+    forces = impulses / (STEP_S / SUBSTEPS)
+    positions = pairs.contact_pos.to_numpy()[:count]
+    elements = pairs.geom_idx0.to_numpy()[:count]
+    target = pairs.link_idx.to_numpy()[:count] == object_link.idx
+    result = []
+    for gel in gels:
+        mask = (
+            target
+            & (elements >= gel.el_start)
+            & (elements < gel.el_start + gel.n_elements)
+        )
+        result.append((positions[mask], forces[mask]))
+    return result
+
+
+def _add_fem(scene, spec, mesh_path, position, rotation, quaternion, modulus):
+    gel = scene.add_entity(
+        gs.morphs.Mesh(
+            file=str(mesh_path),
+            pos=tuple(position),
+            quat=tuple(quaternion),
+            nobisect=False,
+            maxvolume=spec.volume_m3 / ((spec.surface_grid - 1) ** 2 * 12),
+            decimate=False,
+            convexify=False,
+        ),
+        material=gs.materials.FEM.Elastic(
+            E=spec.young_pa,
+            nu=spec.poisson,
+            rho=spec.density,
+            friction_mu=spec.friction,
+            model=spec.model,
+            hydroelastic_modulus=modulus,
+        ),
+        surface=gs.surfaces.Default(color=spec.exterior_rgba, smooth=True),
+    )
+
+    # Genesis rotates an FEM morph around its vertex centroid. Move the
+    # centroid as well so the pad instead rotates around its bonded origin.
+    centroid = _numpy(gel.init_positions).mean(axis=0) - position
+    correction = rotation @ centroid - centroid
+    gel.init_positions += gel.init_positions.new_tensor(correction)
+    return gel
+
+
+def _grasp_scene(backend, spec, lift_m, capture_camera):
+    if backend == "fem":
+        substeps = SUBSTEPS
+        solver_options = {
+            "fem_options": gs.options.FEMOptions(
+                use_implicit_solver=True,
+                enable_vertex_constraints=True,
+                damping_alpha=2.0,
+                damping_beta=0.005,
+            ),
+            "coupler_options": gs.options.SAPCouplerOptions(
+                enable_rigid_fem_contact=True,
+                enable_fem_self_tet_contact=False,
+                rigid_floor_contact_type="vert",
+                fem_floor_contact_type="none",
+                rigid_rigid_contact_type="none",
+                sap_taud=0.001,
+                n_sap_iterations=SAP_ITERATIONS,
+                sap_convergence_atol=1e-14,
+                pcg_threshold=1e-14,
+            ),
+        }
+    else:
+        from .mpm import mpm_options, mpm_substeps
+
+        substeps = mpm_substeps(spec)
+        solver_options = {
+            "mpm_options": mpm_options(
+                spec,
+                lower_bound=(0.459, -0.033, -0.007),
+                upper_bound=(0.501, 0.033, 0.041 + max(lift_m, _APPROACH_M)),
+            ),
+            "coupler_options": gs.options.LegacyCouplerOptions(rigid_mpm=True),
+        }
+    scene = gs.Scene(
+        show_viewer=False,
+        renderer=gs.renderers.Rasterizer() if capture_camera else None,
+        vis_options=gs.options.VisOptions(
+            shadow=False, ambient_light=(0.35, 0.35, 0.35)
+        ),
+        sim_options=gs.options.SimOptions(dt=STEP_S, substeps=substeps),
+        **solver_options,
+    )
+    return scene, substeps
+
+
+def _configure_robot(robot, start):
+    robot.set_qpos(start)
+    arm = [robot.get_joint(f"joint{index}").dofs_idx_local[0] for index in range(1, 8)]
+    fingers = [
+        robot.get_joint(f"finger_joint{index}").dofs_idx_local[0] for index in (1, 2)
+    ]
+    robot.set_dofs_kp([4500, 4500, 3500, 3500, 2000, 1500, 1200], arm)
+    robot.set_dofs_kv([450, 450, 350, 350, 200, 150, 120], arm)
+    robot.set_dofs_kp([2000, 2000], fingers)
+    robot.set_dofs_kv([20, 20], fingers)
+    robot.set_dofs_force_range([-12, -12], [12, 12], fingers)
+    return arm, fingers
+
+
+def _setup_sensor(backend, entity, spec, link, pose, marks):
+    if backend == "fem":
+        position, rotation = pose
+        local = (_numpy(entity.get_state().pos).reshape(-1, 3) - position) @ rotation
+        indices = np.flatnonzero(np.isclose(local[:, 2], 0.0, atol=1e-8)).astype(
+            np.int32
+        )
+        if not len(indices):
+            raise RuntimeError("The finger gel has no FEM vertices on the bonded face")
+        entity.set_vertex_constraints(indices, link=link)
+        tets = _numpy(entity.get_el2v())
+        faces, _, _ = bind_markers(local, tets, np.empty((0, 3)))
+        vertices, remap = np.unique(faces, return_inverse=True)
+        rest, faces = local[vertices], remap.reshape(faces.shape)
+        positions = lambda: _numpy(entity.get_state().pos).reshape(-1, 3)[vertices]
+    else:
+        from .mpm import bind_gel
+
+        tracker = bind_gel(entity, spec, link, position=pose[0], rotation=pose[1])
+        rest, faces = tracker.rest, tracker.faces
+        positions = lambda: tracker.positions(entity)
+
+    marker_faces, weights = bind_surface_markers(rest, faces, marks)
+    return rest, faces, marker_faces, weights, positions
+
+
+def _simulate(
+    backend, preset, steps, save_every, lift_m, compression_m, modulus, capture_camera
+):
+    spec = preset.gel
+    marks = preset.markers.positions(spec)
+    with TemporaryDirectory(prefix="gentac-grasp-") as scratch:
+        directory = Path(scratch)
+        robot_path, carrier_thickness = _robot_asset(directory, spec, preset.housing)
+        (start, grasp, raised), poses = _plan(robot_path, lift_m)
+        scene, substeps = _grasp_scene(backend, spec, lift_m, capture_camera)
+        try:
+            if backend == "fem":
+                backend_info = {
+                    "sap_iterations": SAP_ITERATIONS,
+                    "model": spec.model,
+                    "hydroelastic_modulus_pa": modulus,
+                    "gel_gravity_m_s2": scene.options.sim.gravity,
+                    "bond": "Hard FEM vertex constraints on the finger link",
+                }
+            else:
+                from .mpm import BOND_STIFFNESS_N_M, _model
+
+                options = scene.options.mpm
+                backend_info = {
+                    "model": _model(spec),
+                    "gel_gravity_m_s2": options.gravity,
+                    "particle_spacing_m": options.particle_size,
+                    "grid_spacing_m": 1 / options.grid_density,
+                    "grid_bounds_m": (options.lower_bound, options.upper_bound),
+                    "bond": "Basal particles linked to the finger by springs",
+                    "bond_stiffness_n_m": BOND_STIFFNESS_N_M,
+                    "rigid_contact_softness_m": _OBJECT_COUP_SOFTNESS_M,
+                }
+            backend_info.update(
+                young_pa=spec.young_pa,
+                poisson=spec.poisson,
+                density_kg_m3=spec.density,
+                rigid_coupling_friction=spec.friction,
+            )
+            robot = _add_robot(scene, robot_path)
+            scene.add_entity(
+                gs.morphs.Plane(),
+                material=gs.materials.Rigid(
+                    friction=0.35, coup_friction=0.35, needs_coup=False
+                ),
+                name="support",
+            )
+            block = scene.add_entity(
+                gs.morphs.Box(size=_BLOCK_SIZE_M, pos=_BLOCK_CENTER_M),
+                material=gs.materials.Rigid(
+                    rho=_BLOCK_DENSITY,
+                    friction=0.4,
+                    coup_friction=spec.friction,
+                    coup_softness=_OBJECT_COUP_SOFTNESS_M,
+                    sdf_cell_size=0.001,
+                ),
+                surface=gs.surfaces.Default(color=(0.95, 0.47, 0.16, 1.0)),
+                name="free_test_block",
+            )
+            mesh_path = directory / "gel.obj"
+            gels = []
+            if backend == "fem":
+                make_gel_mesh(spec).export(mesh_path)
+            else:
+                from .mpm import add_gel, install_contact_recorder
+
+                recorder = install_contact_recorder(scene)
+            for position, rotation in poses:
+                quaternion = gs.utils.geom.R_to_quat(rotation.astype(float))
+                if backend == "fem":
+                    gel = _add_fem(
+                        scene, spec, mesh_path, position, rotation, quaternion, modulus
+                    )
+                else:
+                    gel = add_gel(
+                        scene,
+                        spec,
+                        mesh_path,
+                        position=tuple(position),
+                        quaternion=tuple(quaternion),
+                    )
+                gels.append(gel)
+            camera = None
+            if capture_camera:
+                camera = scene.add_camera(
+                    res=(800, 640),
+                    pos=(0.63, -0.22, 0.15),
+                    lookat=(0.47, 0.0, 0.055),
+                    fov=43,
+                    near=0.01,
+                    far=3.0,
+                    GUI=False,
+                )
+            scene.build()
+            arm, finger_dofs = _configure_robot(robot, start)
+            fingers = [robot.get_link(name) for name in _FINGERS]
+            tracks = [
+                _setup_sensor(backend, gel, spec, link, pose, marks)
+                for gel, link, pose in zip(gels, fingers, poses, strict=True)
+            ]
+            if backend == "mpm":
+                recorder.track_link(block.base_link)
+
+            closed = (
+                _BLOCK_SIZE_M[1] / 2
+                - _FINGER_OFFSET[1]
+                + spec.size_m[2]
+                - compression_m
+            )
+            shared, finger_frames = [], [[], []]
+            camera_frames = []
+            empty = np.empty((0, 3))
+            contacts = [(empty, empty), (empty, empty)]
+            phase_samples = {round(edge * steps) for edge in _PHASE_END.values()}
+            for step in range(steps + 1):
+                fraction = step / steps
+                approach = _smooth_ramp(fraction / _PHASE_END["approach"])
+                close = _smooth_ramp((fraction - _PHASE_END["approach"]) / 0.20)
+                close -= _smooth_ramp((fraction - _PHASE_END["hold"]) / 0.14)
+                lift = _smooth_ramp((fraction - 0.35) / 0.21)
+                target = start[:7] + approach * (grasp[:7] - start[:7])
+                target += lift * (raised[:7] - grasp[:7])
+                finger_target = _OPEN_M + close * (closed - _OPEN_M)
+                feedback = np.zeros((2, 6))
+                if step:
+                    robot.control_dofs_position(target, arm)
+                    robot.control_dofs_position([finger_target] * 2, finger_dofs)
+                    # The pose-following bond APIs are kinematic. Transfer the
+                    # measured gel contact wrench back to each finger link.
+                    for sample, finger, (points, forces) in zip(
+                        feedback, fingers, contacts, strict=True
+                    ):
+                        if len(points):
+                            pivot = _numpy(finger.get_pos())
+                            sample[:3] = forces.sum(axis=0)
+                            sample[3:] = np.cross(points - pivot, forces).sum(axis=0)
+                            robot.apply_links_external_wrench(
+                                force=sample[None, :3],
+                                torque=sample[None, 3:],
+                                links_idx_local=[finger.idx_local],
+                            )
+                    scene.step()
+                    if backend == "fem":
+                        contacts = _sample_fem(scene, gels, block.base_link)
+                    else:
+                        points, forces = recorder.sample_contacts()
+                        left, right = [_sensor_pose(finger)[0] for finger in fingers]
+                        mask = (points - (left + right) / 2) @ (left - right) >= 0
+                        contacts = [
+                            (points[mask], forces[mask]),
+                            (points[~mask], forces[~mask]),
+                        ]
+                if step % save_every and step not in phase_samples and step != steps:
+                    continue
+                shared.append(
+                    (
+                        step,
+                        _numpy(block.get_pos()),
+                        _numpy(block.get_quat()),
+                        _numpy(robot.get_qpos()),
+                        feedback,
+                    )
+                )
+                if camera is not None:
+                    camera_frames.append(np.asarray(camera.render(rgb=True)[0]).copy())
+                for finger, frames, track, (points, forces) in zip(
+                    fingers, finger_frames, tracks, contacts, strict=True
+                ):
+                    origin, rotation = _sensor_pose(finger)
+                    surface = (track[4]() - origin) @ rotation
+                    frames.append(
+                        (
+                            origin,
+                            rotation,
+                            surface,
+                            (points - origin) @ rotation,
+                            forces @ rotation,
+                        )
+                    )
+        finally:
+            scene.destroy()
+
+    step, block_positions, block_quaternions, qpos, feedback = map(
+        np.stack, zip(*shared, strict=True)
+    )
+    state = {
+        "step": step,
+        "time_s": step * STEP_S,
+        "object_xyz_m": block_positions,
+        "object_quat_wxyz": block_quaternions,
+        "robot_qpos": qpos,
+        "applied_finger_wrench_world": feedback,
+    }
+    if camera_frames:
+        state["camera_rgb"] = np.stack(camera_frames)
+    return (
+        state,
+        finger_frames,
+        [track[:4] for track in tracks],
+        carrier_thickness,
+        substeps,
+        backend_info,
+    )
+
+
+def run(
+    output: Path,
+    *,
+    backend: str = "fem",
+    sensor: str = "gelsight_mini",
+    steps: int = 410,
+    surface_grid: int | None = None,
+    save_every: int = 10,
+    lift_m: float = 0.045,
+    compression_m: float | None = None,
+    hydroelastic_modulus_pa: float | None = None,
+    capture_camera: bool = False,
+    tactile_camera: bool = True,
+    optics: CameraSpec | None = None,
+    force_resolution: tuple[int, int] = (32, 24),
+    reference_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    overwrite: bool = False,
+) -> dict:
+    """Save synchronized Franka, object, and both sensor trajectories."""
+    preset = get_sensor(sensor)
+    if surface_grid is None and backend == "fem":
+        surface_grid = _FEM_SURFACE_GRID
+    if surface_grid is not None:
+        if surface_grid < 3:
+            raise ValueError("Use at least three nodes per gel surface axis")
+        preset = replace(preset, gel=replace(preset.gel, surface_grid=surface_grid))
+    if backend not in ("fem", "mpm"):
+        raise ValueError("Choose fem or mpm")
+    if len(force_resolution) != 2 or any(
+        not isinstance(n, int) or n < 1 for n in force_resolution
+    ):
+        raise ValueError("Force map width and height must be positive integers")
+    if np.shape(reference_m) != (3,) or not np.isfinite(reference_m).all():
+        raise ValueError("Wrench reference must be a finite 3D point")
+    if steps < 4 or save_every < 1:
+        raise ValueError("Use at least four steps and a positive save interval")
+    if compression_m is None:
+        compression_m = preset.gel.size_m[2] * (0.20 if backend == "fem" else 0.30)
+    if backend == "mpm" and hydroelastic_modulus_pa is not None:
+        raise ValueError("Hydroelastic modulus is specific to FEM + SAP")
+    if hydroelastic_modulus_pa is None:
+        hydroelastic_modulus_pa = _GRASP_HYDROELASTIC_MODULUS_PA
+    if not np.isfinite((lift_m, compression_m, hydroelastic_modulus_pa)).all():
+        raise ValueError("Travel and modulus must be finite")
+    if not (
+        0 < lift_m <= 0.07
+        and 0 < compression_m < preset.gel.size_m[2]
+        and hydroelastic_modulus_pa > 0
+    ):
+        raise ValueError(
+            "Use a positive lift up to 70 mm, compression below the gel thickness and a positive modulus"
+        )
+    if output.exists() and not output.is_dir():
+        raise NotADirectoryError(output)
+    if output.exists() and not overwrite:
+        raise FileExistsError(f"{output} already exists; use --overwrite to reuse it")
+    if not gs._initialized:
+        gs.init(backend=gs.cpu, precision="64", logging_level="warning")
+    state, frames, tracks, carrier_thickness, substeps, backend_info = _simulate(
+        backend,
+        preset,
+        steps,
+        save_every,
+        lift_m,
+        compression_m,
+        hydroelastic_modulus_pa,
+        capture_camera,
+    )
+    if not all(np.isfinite(value).all() for value in state.values()):
+        raise RuntimeError("Franka grasp produced nonfinite state")
+    height = state["object_xyz_m"][:, 2]
+    hold = (state["step"] >= round(_PHASE_END["lift"] * steps)) & (
+        state["step"] <= round(_PHASE_END["hold"] * steps)
+    )
+    hold_rise = float(np.min(height[hold]) - height[0]) if hold.any() else None
+    object_rotation = gs.utils.geom.quat_to_R(state["object_quat_wxyz"])
+    clearance = height - np.abs(object_rotation[:, 2, :]) @ (
+        np.array(_BLOCK_SIZE_M) / 2
+    )
+    state["object_floor_clearance_m"] = clearance
+    object_mass = float(np.prod(_BLOCK_SIZE_M) * _BLOCK_DENSITY)
+    force_threshold = 0.05 * object_mass * 9.81
+    minimum_clearance = min(0.004, 0.2 * lift_m)
+    hold_count = int(hold.sum())
+    hold_clearance = float(clearance[hold].min()) if hold_count else None
+    report = {
+        "scenario": "franka_grasp",
+        "robot_asset": _ROBOT_ASSET,
+        "backend": "genesis-fem-sap" if backend == "fem" else "genesis-mpm-legacy",
+        "sensor": sensor,
+        "steps": steps,
+        "save_every": save_every,
+        "step_s": STEP_S,
+        "substep_s": STEP_S / substeps,
+        "mechanics": backend_info,
+        "object_size_m": _BLOCK_SIZE_M,
+        "object_mass_kg": object_mass,
+        "lift_target_m": lift_m,
+        "maximum_object_rise_m": float(height.max() - height[0]),
+        "minimum_hold_rise_m": hold_rise,
+        "minimum_hold_clearance_m": hold_clearance,
+        "hold_sample_count": hold_count,
+        "minimum_required_hold_clearance_m": minimum_clearance,
+        "minimum_required_hold_force_n": force_threshold,
+        "final_object_rise_m": float(height[-1] - height[0]),
+        "commanded_compression_m": compression_m,
+        "carrier_thickness_m": carrier_thickness,
+        "phase_end_fractions": _PHASE_END,
+        "mount_reaction": "Last-substep object-on-gel force and moment applied to the finger during the next step.",
+        "applied_finger_wrench_world": {
+            "links": _FINGERS,
+            "reference": "Finger link origins",
+            "channels": ["Fx_N", "Fy_N", "Fz_N", "Mx_Nm", "My_Nm", "Mz_Nm"],
+        },
+        "rigid_collisions": "Free block and ground. Robot and carrier collision geometry disabled for this scene.",
+        "sensors": {},
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".grasp-", dir=output.parent) as scratch:
+        stage = Path(scratch)
+        for side, link, history, track in zip(
+            _SIDES, _FINGERS, frames, tracks, strict=True
+        ):
+            origin, rotation, surfaces, points, forces = zip(*history, strict=True)
+            rest, faces, marker_faces, weights = track
+            surface = np.stack(surfaces)
+            marker_xyz = np.einsum("fkvi,kv->fki", surface[:, marker_faces], weights)
+            marker_rest = np.einsum("kvi,kv->ki", rest[marker_faces], weights)
+            if not np.isfinite(surface).all():
+                raise RuntimeError(f"{side} gel returned nonfinite surface coordinates")
+            offsets = np.r_[0, np.cumsum([len(sample) for sample in points])]
+            contact_points = np.concatenate(points)
+            contact_forces = np.concatenate(forces)
+            loads = contact_series(
+                contact_points,
+                contact_forces,
+                offsets,
+                preset.gel.size_m,
+                force_resolution,
+                reference_m,
+            )
+            sensor_report = {
+                "backend": report["backend"],
+                "frame": "sensor",
+                "step_s": STEP_S,
+                "steps": steps,
+                "save_every": save_every,
+                "gel_volume_m3": preset.gel.volume_m3,
+                "sensor": sensor,
+                "preset_reference": preset.reference,
+                "housing": {
+                    "center_m": (
+                        0.0,
+                        preset.housing.center_y_m,
+                        -carrier_thickness / 2,
+                    ),
+                    "size_m": (
+                        *preset.housing.size_m(preset.gel)[:2],
+                        carrier_thickness,
+                    ),
+                },
+                "mechanics": backend_info,
+                "mount": {
+                    "parent": link,
+                    "translation_m": _FINGER_OFFSET.tolist(),
+                    "rotation_matrix": _FINGER_ROTATION.tolist(),
+                },
+                "gel": asdict(preset.gel),
+                "marker_layout": asdict(preset.markers),
+                "contact": {
+                    "source": "SAP rigid-FEM impulses on the gel"
+                    if backend == "fem"
+                    else "Legacy MPM grid-rigid impulses assigned by side of the gripper midplane",
+                    "substep_s": STEP_S / substeps,
+                    **contact_metadata(
+                        loads["contact_wrench"], force_resolution, reference_m
+                    ),
+                },
+            }
+            arrays = dict(
+                step=state["step"],
+                time_s=state["time_s"],
+                surface_rest_m=rest,
+                surface_xyz_m=surface,
+                surface_faces=faces,
+                marker_id=np.arange(len(marker_rest)),
+                marker_rest_m=marker_rest,
+                marker_xyz_m=marker_xyz,
+                marker_disp_m=marker_xyz - marker_rest,
+                contact_offsets=offsets,
+                contact_points_m=contact_points,
+                contact_forces_n=contact_forces,
+                wrench_reference_m=reference_m,
+                sensor_world_xyz_m=np.stack(origin),
+                sensor_world_rotation=np.stack(rotation),
+                **loads,
+            )
+            _save_run(
+                stage / side,
+                arrays,
+                sensor_report,
+                (optics or preset.camera) if tactile_camera else None,
+                False,
+            )
+            report["sensors"][side] = {
+                "peak_compression_n": sensor_report["contact"]["peak_compression_n"],
+                "max_marker_displacement_m": float(
+                    np.linalg.norm(arrays["marker_disp_m"], axis=-1).max()
+                ),
+                "minimum_hold_compression_n": float(
+                    np.min(-loads["contact_wrench"][hold, 2])
+                )
+                if hold.any()
+                else None,
+                "final_compression_n": float(-loads["contact_wrench"][-1, 2]),
+            }
+        report["grasp_succeeded"] = (
+            hold_count >= 3
+            and hold_clearance >= minimum_clearance
+            and report["maximum_object_rise_m"] <= lift_m + max(0.004, 0.2 * lift_m)
+            and all(
+                side["minimum_hold_compression_n"] >= force_threshold
+                for side in report["sensors"].values()
+            )
+        )
+        report["release_succeeded"] = (
+            report["grasp_succeeded"]
+            and abs(float(clearance[-1])) < 0.003
+            and all(
+                abs(side["final_compression_n"]) < force_threshold
+                for side in report["sensors"].values()
+            )
+        )
+        np.savez_compressed(stage / "state.npz", **state)
+        (stage / "run.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8"
+        )
+        if not output.exists():
+            stage.rename(output)
+        elif overwrite:
+            for artifact in stage.rglob("*"):
+                if artifact.is_file():
+                    destination = output / artifact.relative_to(stage)
+                    destination.parent.mkdir(exist_ok=True)
+                    artifact.replace(destination)
+        else:
+            raise FileExistsError(f"{output} already exists")
+    return report

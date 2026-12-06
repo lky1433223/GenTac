@@ -10,6 +10,16 @@
 uv run --frozen python scripts/run_indentation.py
 ```
 
+## 双后端对照
+
+以下命令分别复现球形压入、方块横拖和 Franka 抓取。每组会依次运行 FEM 与 MPM，汇总结果写入本次运行的 `summary.json`。省略台架的 `--shape` 会依次运行球、方块和圆柱。
+
+```bash
+uv run --frozen python examples/run_experiments.py press --shape sphere
+uv run --frozen python examples/run_experiments.py slide --sensor gf225 --shape box --video
+uv run --frozen python examples/run_experiments.py grasp --sensor gelsight_mini
+```
+
 ## 位移约束原型
 
 依次运行球、立方体、圆柱和楔形压头的 RGB 演示。用 `--out` 指定本次演示的结果目录。

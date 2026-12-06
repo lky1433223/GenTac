@@ -1,4 +1,4 @@
-"""Fixed-bench spherical indentation with Genesis FEM and SAP contact."""
+"""Fixed-bench indentation with Genesis FEM and SAP contact."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,50 +7,27 @@ import genesis as gs
 import numpy as np
 from numpy.typing import NDArray
 
+from .bench import (
+    GAP_M,
+    RELEASE_GAP_M,
+    STEP_S,
+    add_housing,
+    add_table,
+    contact_height,
+    run_stage,
+    stage_urdf,
+    validate_bench,
+)
 from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
 
-STEP_S = 0.002
 SUBSTEPS = 2
 SAP_ITERATIONS = 12
-GAP_M = 0.0001
-STAGE_KP = 40_000.0
-STAGE_KV = 60.0
-STAGE_MAX_FORCE_N = 30.0
-STAGE_LINK_MASS_KG = 0.02
-
-
-def _stage_urdf(radius_m: float) -> str:
-    inertia = 0.4 * STAGE_LINK_MASS_KG * radius_m**2
-    return f"""<robot name="indentation_stage">
-      <link name="base"/>
-      <link name="carriage">
-        <inertial><mass value="{STAGE_LINK_MASS_KG}"/><inertia ixx="1e-6" iyy="1e-6" izz="1e-6" ixy="0" ixz="0" iyz="0"/></inertial>
-      </link>
-      <link name="indenter">
-        <inertial><mass value="{STAGE_LINK_MASS_KG}"/><inertia ixx="{inertia}" iyy="{inertia}" izz="{inertia}" ixy="0" ixz="0" iyz="0"/></inertial>
-        <visual><geometry><sphere radius="{radius_m}"/></geometry></visual>
-        <collision><geometry><sphere radius="{radius_m}"/></geometry></collision>
-      </link>
-      <joint name="slide_x" type="prismatic">
-        <parent link="base"/><child link="carriage"/><axis xyz="1 0 0"/>
-        <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
-      </joint>
-      <joint name="slide_z" type="prismatic">
-        <parent link="carriage"/><child link="indenter"/><axis xyz="0 0 1"/>
-        <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
-      </joint>
-    </robot>"""
-
-
-def _smooth_ramp(phase: float) -> float:
-    phase = min(max(phase, 0.0), 1.0)
-    return phase**2 * (3 - 2 * phase)
 
 
 def _sample_contacts(scene: gs.Scene) -> tuple[NDArray, NDArray]:
     """Read the last substep's rigid–FEM contact centroids and forces on the gel."""
     # Genesis 1.4.6 RigidFemTriTetContactHandler.add_Jt_x applies +basis @ gamma
-    # to FEM and its negative to the rigid body. Only the sphere collides here.
+    # to FEM and its negative to the rigid body. Only the tool collides here.
     handler = scene.sim.coupler.rigid_fem_contact
     count = int(handler.n_contact_pairs[None])
     if count == 0:
@@ -82,39 +59,23 @@ def simulate(
     slide_m: float = 0.0,
     offset_m: tuple[float, float] = (0.0, 0.0),
     release: bool = False,
+    shape: str = "sphere",
 ) -> dict[str, NDArray]:
-    """Return a sphere-press trajectory in the fixed sensor frame.
+    """Return a tool-press trajectory in the fixed sensor frame.
 
     The stationary mount places the sensor frame at the world origin and
     anchors the gel's bonded face.
     """
-    width, length, height = spec.size_m
-    if spec.bonded_face != "bottom":
-        raise ValueError("The fixed bench supports a bottom bonded face")
-    if steps < 2 or save_every < 1:
-        raise ValueError("Use at least two steps and a positive save interval")
-    if not np.isfinite((depth_m, radius_m, hydroelastic_modulus_pa)).all():
-        raise ValueError(
-            "Indentation, sphere radius and hydroelastic modulus must be finite"
-        )
-    if not 0 < depth_m < min(height, radius_m):
-        raise ValueError(
-            "Indentation must be positive and smaller than the gel thickness and sphere radius"
-        )
+    height = spec.size_m[2]
+    validate_bench(spec, depth_m, steps, save_every, radius_m, slide_m, offset_m, shape)
     x0, y0 = offset_m
-    if (
-        not np.isfinite((x0, y0, slide_m)).all()
-        or max(abs(x0), abs(x0 + slide_m)) + radius_m > width / 2
-        or abs(y0) + radius_m > length / 2
-    ):
-        raise ValueError("The entire sphere footprint must stay within the gel")
-    if hydroelastic_modulus_pa <= 0:
+    if not np.isfinite(hydroelastic_modulus_pa) or hydroelastic_modulus_pa <= 0:
         raise ValueError("Hydroelastic modulus must be positive")
 
     mesh = make_gel_mesh(spec)
     housing_size = housing.size_m(spec)
-    housing_center = (0.0, 0.0, -housing_size[2] / 2)
-    one_cell_volume = width * length * height / (spec.surface_grid - 1) ** 2
+    housing_center = (0.0, housing.center_y_m, -housing_size[2] / 2)
+    one_cell_volume = spec.volume_m3 / (spec.surface_grid - 1) ** 2
     if not gs._initialized:
         gs.init(backend=gs.cpu, precision="64", logging_level="warning")
     with TemporaryDirectory(prefix="gentac-sap-") as scratch:
@@ -151,15 +112,16 @@ def simulate(
             ),
         )
         try:
+            if capture_camera:
+                add_table(scene, housing_size, housing_center)
             # The rigid backing transfers motion through the bond constraint.
-            # ponytail: use a solid visual backing until a shell needs collision geometry.
-            housing_body = scene.add_entity(
-                gs.morphs.Box(
-                    size=housing_size, pos=housing_center, fixed=True, collision=False
-                ),
-                material=gs.materials.Rigid(),
-                surface=gs.surfaces.Default(color=(0.32, 0.37, 0.48, 1.0)),
-                name="sensor_housing",
+            # The backing is visual. Only the tool collides with the gel.
+            housing_body = add_housing(
+                scene,
+                housing_size,
+                housing_center,
+                Path(scratch),
+                tapered=housing.tapered,
             )
             gel = scene.add_entity(
                 gs.morphs.Mesh(
@@ -177,13 +139,17 @@ def simulate(
                     model=spec.model,
                     hydroelastic_modulus=hydroelastic_modulus_pa,
                 ),
-                surface=gs.surfaces.Default(color=(0.25, 0.8, 0.72, 1.0), smooth=True)
+                surface=gs.surfaces.Default(color=spec.exterior_rgba, smooth=True)
                 if capture_camera
                 else None,
             )
-            start_z = height + radius_m + GAP_M
+            start_z = (
+                contact_height(spec, shape, y0, radius_m)
+                + radius_m
+                + (RELEASE_GAP_M if release else GAP_M)
+            )
             stage_path = Path(scratch) / "indentation_stage.urdf"
-            stage_path.write_text(_stage_urdf(radius_m), encoding="utf-8")
+            stage_path.write_text(stage_urdf(radius_m, shape), encoding="utf-8")
             stage = scene.add_entity(
                 gs.morphs.URDF(file=str(stage_path), pos=(x0, y0, start_z), fixed=True),
                 material=gs.materials.Rigid(coup_friction=spec.friction),
@@ -204,17 +170,6 @@ def simulate(
                     GUI=False,
                 )
             scene.build()
-            sphere = stage.get_link("indenter")
-            dofs = [
-                stage.get_joint(name).dofs_idx_local[0]
-                for name in ("slide_x", "slide_z")
-            ]
-            stage.set_dofs_kp([STAGE_KP, STAGE_KP], dofs)
-            stage.set_dofs_kv([STAGE_KV, STAGE_KV], dofs)
-            stage.set_dofs_force_range(
-                [-STAGE_MAX_FORCE_N] * 2, [STAGE_MAX_FORCE_N] * 2, dofs
-            )
-
             rest = gel.get_state().pos.detach().cpu().numpy().reshape(-1, 3).copy()
             tets = gel.get_el2v().detach().cpu().numpy().copy()
             bonded = np.flatnonzero(np.isclose(rest[:, 2], 0.0, atol=1e-9)).astype(
@@ -224,75 +179,29 @@ def simulate(
                 raise RuntimeError("The FEM mesh has no vertices on the bonded face")
             gel.set_vertex_constraints(bonded, link=housing_body.base_link)
 
-            frames = [rest]
-            centers = [sphere.get_pos().detach().cpu().numpy().reshape(3).copy()]
-            target_centers = [np.array([x0, y0, start_z])]
-            velocities = [np.zeros(3)]
-            frame_steps = [0]
-            contact_points, contact_forces = [], []
-            offsets = [0, 0]  # Initial state is separated by GAP_M.
-            camera_frames = []
-            if camera is not None:
-                camera_frames.append(np.asarray(camera.render(rgb=True)[0]).copy())
-            for step in range(1, steps + 1):
-                fraction = step / steps / (0.7 if release else 1.0)
-                press = _smooth_ramp(fraction / (0.45 if slide_m else 0.8))
-                if release:
-                    press -= _smooth_ramp((step / steps - 0.7) / 0.2)
-                travel = (depth_m + GAP_M) * press
-                lateral = slide_m * _smooth_ramp((fraction - 0.55) / 0.30)
-                stage.control_dofs_position([lateral, -travel], dofs)
-                scene.step()
-                if step % save_every == 0 or step == steps:
-                    points, forces = _sample_contacts(scene)
-                    contact_points.append(points)
-                    contact_forces.append(forces)
-                    offsets.append(offsets[-1] + len(points))
-                    frames.append(
-                        gel.get_state().pos.detach().cpu().numpy().reshape(-1, 3).copy()
-                    )
-                    centers.append(
-                        sphere.get_pos().detach().cpu().numpy().reshape(3).copy()
-                    )
-                    target_centers.append(
-                        np.array([x0 + lateral, y0, start_z - travel])
-                    )
-                    vx, vz = (
-                        stage.get_dofs_velocity(dofs).detach().cpu().numpy().reshape(2)
-                    )
-                    velocities.append(np.array([vx, 0.0, vz]))
-                    frame_steps.append(step)
-                    if camera is not None:
-                        camera_frames.append(
-                            np.asarray(camera.render(rgb=True)[0]).copy()
-                        )
+            state = run_stage(
+                scene,
+                stage,
+                camera,
+                rest=rest,
+                sample_positions=lambda: (
+                    gel.get_state().pos.detach().cpu().numpy().reshape(-1, 3).copy()
+                ),
+                sample_contacts=lambda: _sample_contacts(scene),
+                steps=steps,
+                save_every=save_every,
+                depth_m=depth_m,
+                slide_m=slide_m,
+                release=release,
+                start=(x0, y0, start_z),
+            )
         finally:
             scene.destroy()
 
-    positions = np.stack(frames)
-    indenter_center = np.stack(centers)
-    if not (np.isfinite(positions).all() and np.isfinite(indenter_center).all()):
-        raise RuntimeError("The SAP indentation produced non-finite positions")
-    if np.max(np.linalg.norm(positions - rest, axis=-1)) < 1e-9:
-        raise RuntimeError("The SAP indentation produced no measurable gel response")
-
-    state = {
-        "rest": rest,
-        "tets": tets,
-        "positions": positions,
-        "step": np.asarray(frame_steps),
-        "time_s": STEP_S * np.asarray(frame_steps),
-        "contact_offsets": np.asarray(offsets),
-        "contact_points_m": np.concatenate(contact_points),
-        "contact_forces_n": np.concatenate(contact_forces),
-        "indenter_center": indenter_center,
-        "indenter_target_center": np.stack(target_centers),
-        "indenter_velocity": np.stack(velocities),
-        "sphere_radius": np.asarray(radius_m),
-        "housing_size_m": np.asarray(housing_size),
-        "housing_center_m": np.asarray(housing_center),
-    }
-
-    if capture_camera:
-        state["camera_rgb"] = np.stack(camera_frames)
+    state.update(
+        tets=tets,
+        housing_size_m=np.asarray(housing_size),
+        housing_center_m=np.asarray(housing_center),
+        sphere_radius=np.asarray(radius_m),
+    )
     return state

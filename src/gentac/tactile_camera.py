@@ -1,16 +1,20 @@
 """Render a deforming contact mesh from a virtual GelSight-style internal camera."""
 
 import json
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from io import BytesIO
 from numbers import Integral
 from pathlib import Path
 
 import numpy as np
-from matplotlib.tri import LinearTriInterpolator, Triangulation
 from numpy.typing import NDArray
 from PIL import Image
+
+from .markers import contact_face_mask
+from .photometry import PROFILES, REVISION, background, optical_delta
+from .raster import rasterize
 
 Vector3 = tuple[float, float, float]
 
@@ -45,6 +49,29 @@ class DirectionalLight:
         object.__setattr__(self, "rgb", _rgb(self.rgb, "Light RGB"))
 
 
+@dataclass(frozen=True)
+class Led:
+    """Near-field emitter with RGB irradiance specified on axis at 10 mm."""
+
+    position_m: Vector3
+    axis: Vector3
+    rgb: Vector3
+    order: float = 1.0
+
+    def __post_init__(self) -> None:
+        """Check sensor-frame placement and normalize the emission axis."""
+        axis = np.asarray(_vector3(self.axis, "LED axis"))
+        if not np.any(axis) or not np.isfinite(self.order) or self.order < 0:
+            raise ValueError(
+                "LEDs require a nonzero axis and nonnegative emission order"
+            )
+        object.__setattr__(
+            self, "position_m", _vector3(self.position_m, "LED position")
+        )
+        object.__setattr__(self, "axis", tuple(axis / np.linalg.norm(axis)))
+        object.__setattr__(self, "rgb", _rgb(self.rgb, "LED RGB"))
+
+
 _DEFAULT_LIGHTS = (
     DirectionalLight((0.8, 0.0, -0.6), (1.0, 0.0, 0.0)),
     DirectionalLight((-0.4, 0.4 * np.sqrt(3), -0.6), (0.0, 1.0, 0.0)),
@@ -68,6 +95,10 @@ class CameraSpec:
     specular_rgb: Vector3 = (0.0, 0.0, 0.0)
     shininess: float = 24.0
     lights: tuple[DirectionalLight, ...] = _DEFAULT_LIGHTS
+    leds: tuple[Led, ...] = ()
+    profile: str = "analytic"
+    marker_reflectance: float = 0.0
+    blur_sigma_px: float = 0.0
 
     def __post_init__(self) -> None:
         """Reject camera settings that cannot produce a valid image."""
@@ -78,6 +109,16 @@ class CameraSpec:
             raise ValueError("Tactile camera image size must use positive integers")
         object.__setattr__(self, "width_px", int(self.width_px))
         object.__setattr__(self, "height_px", int(self.height_px))
+        if self.profile not in ("analytic", *PROFILES):
+            raise ValueError(
+                "Choose an analytic, gelsight_mini or gf225 optical profile"
+            )
+        if (
+            not 0 <= self.marker_reflectance <= 1
+            or not np.isfinite(self.blur_sigma_px)
+            or self.blur_sigma_px < 0
+        ):
+            raise ValueError("Invalid marker reflectance or optical blur")
         lengths = np.asarray((self.standoff_m, self.marker_diameter_m))
         if not np.isfinite(lengths).all() or np.any(lengths <= 0):
             raise ValueError(
@@ -88,6 +129,11 @@ class CameraSpec:
             raise ValueError("Shininess must be finite and positive")
         for name in ("ambient_rgb", "diffuse_rgb", "specular_rgb"):
             object.__setattr__(self, name, _rgb(getattr(self, name), name))
+        if not all(isinstance(led, Led) for led in self.leds):
+            raise ValueError("Invalid near-field LED")
+        if self.leds and self.profile != "analytic":
+            raise ValueError("Explicit LEDs require analytic optics")
+        object.__setattr__(self, "leds", tuple(self.leds))
         lights = tuple(self.lights)
         if not all(isinstance(light, DirectionalLight) for light in lights):
             raise ValueError("Lights must be DirectionalLight instances")
@@ -102,7 +148,7 @@ class CameraSpec:
             )
 
     @classmethod
-    def from_json(cls, path: Path) -> "CameraSpec":
+    def from_json(cls, path: Path, *, base: "CameraSpec | None" = None) -> "CameraSpec":
         """Read settings from JSON and resolve any texture relative to the config."""
         path = Path(path)
         settings = json.loads(path.read_text(encoding="utf-8"))
@@ -113,11 +159,31 @@ class CameraSpec:
                 settings["texture_path"] = (
                     path.resolve().parent / settings["texture_path"]
                 )
+            lighting_keys = {
+                "leds",
+                "lights",
+                "ambient_rgb",
+                "diffuse_rgb",
+                "specular_rgb",
+                "shininess",
+            }
+            if (
+                lighting_keys & settings.keys()
+                and settings.setdefault("profile", "analytic") != "analytic"
+            ):
+                raise ValueError(
+                    "Custom light and BRDF settings require the analytic profile"
+                )
+            if "lights" in settings:
+                settings.setdefault("leds", [])
+            if "leds" in settings:
+                settings["leds"] = tuple(Led(**item) for item in settings["leds"])
+                settings.setdefault("lights", [])
             if "lights" in settings:
                 settings["lights"] = tuple(
                     DirectionalLight(**light) for light in settings["lights"]
                 )
-            camera = cls(**settings)
+            camera = replace(base, **settings) if base is not None else cls(**settings)
         except TypeError as error:
             raise ValueError(
                 f"Invalid tactile camera configuration: {error}"
@@ -137,10 +203,7 @@ def _material_texture(
     tex_height = max(512, camera.height_px * 2)
     metadata = {"texture_source": "procedural"}
     if camera.texture_path is None:
-        u = np.linspace(0.0, 1.0, tex_width)
-        v = np.linspace(0.0, 1.0, tex_height)
-        pattern = 0.96 + 0.04 * np.cos(12 * np.pi * v[:, None]) * np.cos(12 * np.pi * u)
-        texture = np.repeat(pattern[..., None], 3, axis=-1).astype(np.float32)
+        texture = np.ones((tex_height, tex_width, 3), dtype=np.float32)
     else:
         data = camera.texture_path.read_bytes()
         with Image.open(BytesIO(data)) as image:
@@ -169,7 +232,10 @@ def _material_texture(
         y = (np.arange(y0, y1) - center[1]) * pitch[1]
         distance = np.hypot(x, y[:, None])
         clear = np.clip((distance - radius + texel_edge) / (2 * texel_edge), 0, 1)
-        texture[y0:y1, x0:x1] *= clear[..., None]
+        texture[y0:y1, x0:x1] *= (
+            camera.marker_reflectance
+            + (1 - camera.marker_reflectance) * clear[..., None]
+        )
     return texture, metadata
 
 
@@ -189,6 +255,41 @@ def _unit_vectors(vectors: NDArray) -> NDArray:
     return np.divide(vectors, lengths, out=np.zeros_like(vectors), where=lengths > 0)
 
 
+def _project_surface(
+    projected: NDArray, triangles: NDArray, z: NDArray, px: NDArray, py: NDArray
+) -> tuple[NDArray, Callable[[NDArray], NDArray], bool]:
+    """Use the fast planar interpolator unless the projection folds over itself."""
+    from matplotlib.tri import LinearTriInterpolator, Triangulation
+
+    corners = projected[triangles]
+    u, v = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    if np.all(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0] > 1e-12):
+        try:
+            mesh = Triangulation(*projected.T, triangles.copy())
+            sample = mesh.get_trifinder()(px, py)
+        except RuntimeError:
+            pass
+        else:
+
+            def interpolate(values: NDArray) -> NDArray:
+                return LinearTriInterpolator(mesh, values)(px, py).filled(np.nan)
+
+            return sample, interpolate, False
+
+    height, width = px.shape
+    sample, weights = rasterize(projected, triangles, 1 / z, width, height)
+    valid = sample >= 0
+    indices = triangles[sample[valid]]
+    barycentric = weights[valid]
+
+    def visible(values: NDArray) -> NDArray:
+        output = np.full(px.shape, np.nan)
+        output[valid] = np.einsum("ij,ij->i", barycentric, values[indices])
+        return output
+
+    return sample, visible, True
+
+
 def render_tactile(
     rest: NDArray,
     surface: NDArray,
@@ -199,10 +300,11 @@ def render_tactile(
     marker_rest: NDArray | None = None,
 ) -> tuple[dict[str, NDArray], dict]:
     """Render RGB and aligned geometry, using marker_rest to place ink in the texture."""
-    top = np.isclose(rest[:, 2], rest[:, 2].max(), rtol=0, atol=1e-8)
-    vertices, triangles = np.unique(faces[top[faces].all(axis=1)], return_inverse=True)
+    vertices, triangles = np.unique(
+        faces[contact_face_mask(rest, faces)], return_inverse=True
+    )
     if not vertices.size:
-        raise ValueError("The tactile camera requires a planar rest contact surface")
+        raise ValueError("The tactile camera requires an upper contact surface")
     triangles = triangles.reshape(-1, 3)
     material_xy = rest[vertices, :2]
     rest_triangles = material_xy[triangles]
@@ -229,7 +331,7 @@ def render_tactile(
     camera_z = -camera.standoff_m
     focal = (
         0.94
-        * (rest[:, 2].max() - camera_z)
+        * (rest[vertices, 2].min() - camera_z)
         * np.min(np.array([width, height]) / material_span)
     )
     px, py = np.meshgrid(np.arange(width) + 0.5, np.arange(height) + 0.5)
@@ -246,19 +348,23 @@ def render_tactile(
             axis=-1,
         )
     )
+    flat = (
+        None
+        if camera.profile == "analytic"
+        else background(camera.profile, width, height)
+    )
+    pixels = np.stack((px / width, py / height), axis=-1)
     rgb_frames, depth_frames, normals_frames = [], [], []
-    for frame in surface[:, vertices]:
+    overlap_frames = []
+    for index_frame, frame in enumerate(surface[:, vertices]):
         z = frame[:, 2] - camera_z
         if np.any(z <= 0):
             raise ValueError("The contact surface crosses the tactile camera plane")
         projected = focal * frame[:, :2] / z[:, None] + principal
-        mesh = Triangulation(*projected.T, triangles)
-        sample = mesh.get_trifinder()(px, py)
+        sample, interpolate, overlap = _project_surface(projected, triangles, z, px, py)
+        if overlap:
+            overlap_frames.append(index_frame)
         valid = sample >= 0
-
-        def interpolate(values: NDArray, mesh: Triangulation = mesh) -> NDArray:
-            return LinearTriInterpolator(mesh, values)(px, py).filled(np.nan)
-
         inv_depth = interpolate(1 / z)
         depth = 1 / inv_depth
         face_xyz = frame[triangles]
@@ -269,20 +375,45 @@ def render_tactile(
         np.add.at(surface_normals, triangles.ravel(), np.repeat(normals, 3, axis=0))
         smooth = np.stack([interpolate(n / z) for n in surface_normals.T], axis=-1)
         smooth = _unit_vectors(smooth[valid])
-        diffuse = np.clip(smooth @ directions.T, 0, 1)
-        shading = camera.ambient_rgb + (diffuse @ light_rgb) * camera.diffuse_rgb
-        if any(camera.specular_rgb):
-            specular = np.zeros_like(diffuse)
-            view = view_vectors[valid]
-            for index, direction in enumerate(directions):
-                halfway = _unit_vectors(view + direction)
-                alignment = np.einsum("ij,ij->i", smooth, halfway)
-                specular[:, index] = np.where(
-                    diffuse[:, index] > 0,
-                    np.clip(alignment, 0, 1) ** camera.shininess,
-                    0,
-                )
-            shading += (specular @ light_rgb) * camera.specular_rgb
+        if flat is not None:
+            change = optical_delta(camera.profile, pixels[valid], smooth)
+            shading = (flat[valid] + change) / 255.0
+        else:
+            diffuse = np.clip(smooth @ directions.T, 0, 1)
+            shading = camera.ambient_rgb + (diffuse @ light_rgb) * camera.diffuse_rgb
+            if any(camera.specular_rgb):
+                specular = np.zeros_like(diffuse)
+                view = view_vectors[valid]
+                for index, direction in enumerate(directions):
+                    halfway = _unit_vectors(view + direction)
+                    alignment = np.einsum("ij,ij->i", smooth, halfway)
+                    specular[:, index] = np.where(
+                        diffuse[:, index] > 0,
+                        np.clip(alignment, 0, 1) ** camera.shininess,
+                        0,
+                    )
+                shading += (specular @ light_rgb) * camera.specular_rgb
+            if camera.leds:
+                view = view_vectors[valid]
+                # Back-project the visible point using axial depth rather than
+                # range along the ray. Lights stay in the sensor frame.
+                xyz = view * (depth[valid] / view[:, 2])[:, None]
+                xyz[:, 2] += camera_z
+                for led in camera.leds:
+                    ray = np.asarray(led.position_m) - xyz
+                    range2 = np.einsum("ij,ij->i", ray, ray)
+                    light = _unit_vectors(ray)
+                    cosine = -(light @ led.axis)
+                    flux = np.where(cosine > 0, np.maximum(cosine, 0) ** led.order, 0)
+                    flux *= 0.01**2 / np.maximum(range2, 1e-12)
+                    incident = np.maximum(0, np.einsum("ij,ij->i", smooth, light))
+                    half = _unit_vectors(view + light)
+                    highlight = (
+                        np.maximum(0, np.einsum("ij,ij->i", smooth, half))
+                        ** camera.shininess
+                    )
+                    brdf = camera.diffuse_rgb + highlight[:, None] * camera.specular_rgb
+                    shading += (flux * incident)[:, None] * led.rgb * brdf
         uv = (
             np.stack(
                 [interpolate(coord / z)[valid] for coord in material_uv.T], axis=-1
@@ -290,11 +421,21 @@ def render_tactile(
             / inv_depth[valid, None]
         )
         shaded = _sample_texture(texture, uv) * shading
-        rgb = np.zeros((height, width, 3), dtype=np.uint8)
-        rgb[valid] = np.rint(np.clip(shaded, 0, 1) * 255).astype(np.uint8)
+        # Blur after material modulation, in camera space. Keep invalid depth
+        # pixels black and do not introduce stationary dots in the flat field.
+        signal = np.zeros((height, width, 3), dtype=np.float32)
+        signal[valid] = shaded
+        if camera.blur_sigma_px:
+            from scipy.ndimage import gaussian_filter
+
+            signal = gaussian_filter(
+                signal, (camera.blur_sigma_px, camera.blur_sigma_px, 0)
+            )
+            signal[~valid] = 0
+        rgb = np.rint(np.clip(signal, 0, 1) * 255).astype(np.uint8)
 
         normal_image = np.full((height, width, 3), np.nan, dtype=np.float32)
-        normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
+        normals = _unit_vectors(normals)
         normal_image[valid] = normals[sample[valid]]
         rgb_frames.append(rgb)
         depth_frames.append(depth.astype(np.float32))
@@ -303,6 +444,16 @@ def render_tactile(
     marker_uv = focal * markers[..., :2] / (markers[..., 2:] - camera_z) + principal
     depth = np.stack(depth_frames)
     settings = asdict(camera)
+    if flat is not None:
+        for unused in (
+            "ambient_rgb",
+            "diffuse_rgb",
+            "specular_rgb",
+            "shininess",
+            "lights",
+            "leds",
+        ):
+            settings.pop(unused)
     settings["texture_path"] = str(camera.texture_path) if camera.texture_path else None
     return (
         {
@@ -314,7 +465,11 @@ def render_tactile(
             "tactile_marker_disp_px": marker_uv - marker_uv[0],
         },
         {
-            "model": "pinhole, textured Lambertian diffuse and Blinn-Phong specular",
+            "model": "pinhole, textured Lambertian diffuse and Blinn-Phong specular"
+            if flat is None
+            else f"pinhole, {camera.profile} flat field and position-dependent normal response",
+            "profile": camera.profile,
+            "calibration_revision": REVISION if flat is not None else None,
             "image_size_px": [width, height],
             "focal_length_px": float(focal),
             "principal_point_px": principal.tolist(),
@@ -322,6 +477,7 @@ def render_tactile(
             "axes": {"right": "+X", "down": "+Y", "forward": "+Z"},
             "marker_diameter_m": camera.marker_diameter_m,
             "settings": settings,
+            "z_buffer_frames": overlap_frames,
             "texture_size_px": [texture.shape[1], texture.shape[0]],
             "texture_bounds_m": [
                 material_low.tolist(),

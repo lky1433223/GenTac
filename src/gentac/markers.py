@@ -4,6 +4,15 @@ import numpy as np
 from numpy.typing import NDArray
 
 
+def contact_face_mask(rest: NDArray, faces: NDArray) -> NDArray:
+    """Select outward upper faces, excluding the base and vertical side walls."""
+    triangles = rest[faces]
+    normals = np.cross(
+        triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+    )
+    return normals[:, 2] > 1e-5 * np.linalg.norm(normals, axis=1)
+
+
 def bind_markers(
     rest: NDArray[np.floating],
     tets: NDArray[np.integer],
@@ -27,13 +36,6 @@ def bind_markers(
         or np.any((tets < 0) | (tets >= len(rest)))
     ):
         raise ValueError("Tetrahedra must be a nonempty (M, 4) array of vertex indices")
-    if (
-        marker_xyz.ndim != 2
-        or marker_xyz.shape[1] != 3
-        or not np.isfinite(marker_xyz).all()
-    ):
-        raise ValueError("Marker positions must be a finite (K, 3) array")
-
     # Faces are ordered by the index of the opposite vertex in each tetrahedron.
     faces = tets[:, [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]].reshape(-1, 3)
     _, first, counts = np.unique(
@@ -54,23 +56,43 @@ def bind_markers(
     inward = orientation > 0
     surface[inward] = surface[inward][:, [0, 2, 1]]
 
+    return surface, *bind_surface_markers(rest, surface, marker_xyz)
+
+
+def bind_surface_markers(
+    rest: NDArray, faces: NDArray, marker_xyz: NDArray
+) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
+    """Bind local material points to outward triangles on a rest height field."""
+    rest = np.asarray(rest, dtype=np.float64)
+    surface = np.asarray(faces)
+    marker_xyz = np.asarray(marker_xyz, dtype=np.float64)
+    if rest.ndim != 2 or rest.shape[1] != 3 or not np.isfinite(rest).all():
+        raise ValueError("Rest vertices must be a finite (N, 3) array")
+    if (
+        surface.ndim != 2
+        or surface.shape[1] != 3
+        or surface.dtype.kind not in "iu"
+        or np.any((surface < 0) | (surface >= len(rest)))
+    ):
+        raise ValueError("Surface must contain valid triangles")
+    if (
+        marker_xyz.ndim != 2
+        or marker_xyz.shape[1] != 3
+        or not np.isfinite(marker_xyz).all()
+    ):
+        raise ValueError("Marker positions must be a finite (K, 3) array")
+
     marker_faces = np.empty((len(marker_xyz), 3), dtype=np.intp)
     weights = np.empty((len(marker_xyz), 3), dtype=np.float64)
     if not len(marker_xyz):
-        return surface, marker_faces, weights
+        return marker_faces, weights
 
-    # Float32 rest meshes can round the nominal top plane by a few nanometres.
-    top_z = rest[:, 2].max()
-    plane_tol = np.ptp(rest, axis=0).max() * 1e-6
-    on_plane = np.all(np.abs(rest[surface, 2] - top_z) <= plane_tol, axis=1)
-    upward = np.where(inward, -normals[:, 2], normals[:, 2]) > 0
-    top_faces = surface[on_plane & upward]
+    top_faces = surface[contact_face_mask(rest, surface)]
     if not len(top_faces):
-        raise ValueError("Gel mesh has no planar top surface for marker binding")
-    if np.any(np.abs(marker_xyz[:, 2] - top_z) > plane_tol):
-        raise ValueError("Marker positions must lie on the gel's rest top plane")
+        raise ValueError("Gel mesh has no upper contact surface for marker binding")
+    plane_tol = np.ptp(rest, axis=0).max() * 1e-6
 
-    # ponytail: scan top triangles once per marker at initialization. Use a
+    # Scan top triangles once per marker at initialization. Use a
     # spatial index if dense marker layouts make this scan expensive.
     xy = rest[top_faces, :2]
     edges = (xy[:, 1:] - xy[:, :1]).transpose(0, 2, 1)
@@ -82,7 +104,10 @@ def bind_markers(
         if not len(candidates):
             raise ValueError(f"Marker {index} is outside the gel's rest top surface")
         face = candidates[0]
+        z = barycentric[face] @ rest[top_faces[face], 2]
+        if abs(z - point[2]) > plane_tol:
+            raise ValueError(f"Marker {index} must lie on the rest contact surface")
         marker_faces[index] = top_faces[face]
         weights[index] = barycentric[face]
 
-    return surface, marker_faces, weights
+    return marker_faces, weights

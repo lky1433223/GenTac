@@ -1,0 +1,128 @@
+"""Run indentation and sliding on the fixed GenTac bench and save sensor-frame outputs."""
+
+import argparse
+from datetime import UTC, datetime
+from pathlib import Path
+
+from gentac.bench import SHAPES
+from gentac.indentation import (
+    BACKENDS,
+    DEFAULT_RADIUS_M,
+    run,
+)
+from gentac.presets import SENSORS, get_sensor
+from gentac.tactile_camera import CameraSpec
+
+
+def main() -> None:
+    """Parse arguments and run one indentation sequence."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=BACKENDS, default="fem")
+    parser.add_argument("--sensor", choices=SENSORS, default="gelsight_mini")
+    parser.add_argument("--shape", choices=SHAPES, default="sphere")
+    parser.add_argument(
+        "--video",
+        action="store_true",
+        help="Capture the Genesis camera and render the synchronized four-panel video",
+    )
+    parser.add_argument("--depth-mm", type=float, default=0.5)
+    parser.add_argument(
+        "--slide-mm", type=float, default=0.0, help="Signed X travel after indentation"
+    )
+    parser.add_argument("--radius-mm", type=float, default=DEFAULT_RADIUS_M * 1_000)
+    parser.add_argument(
+        "--hydroelastic-modulus-pa",
+        type=float,
+        help="SAP only (FEM)",
+    )
+    parser.add_argument("--steps", type=int, default=120)
+    parser.add_argument("--save-every", type=int, default=5)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--camera", action="store_true", help="Record synchronized Genesis RGB frames"
+    )
+    parser.add_argument(
+        "--tactile-camera",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Export internal tactile RGB and geometry (default enabled)",
+    )
+    parser.add_argument("--optics", type=Path, help="Internal camera and lighting JSON")
+    parser.add_argument(
+        "--force-resolution",
+        nargs=2,
+        type=int,
+        default=(32, 24),
+        metavar=("WIDTH", "HEIGHT"),
+    )
+    parser.add_argument(
+        "--reference-mm",
+        nargs=3,
+        type=float,
+        default=(0, 0, 0),
+        metavar=("X", "Y", "Z"),
+    )
+    parser.add_argument(
+        "--offset-mm", nargs=2, type=float, default=(0, 0), metavar=("X", "Y")
+    )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help="Withdraw in the final 30%% of the trajectory",
+    )
+    args = parser.parse_args()
+    if args.optics and not args.tactile_camera:
+        parser.error("--optics requires the tactile camera")
+    if args.backend == "mpm" and args.hydroelastic_modulus_pa is not None:
+        parser.error("--hydroelastic-modulus-pa is specific to FEM + SAP")
+    run_id = datetime.now(UTC).strftime("indent-%Y%m%dT%H%M%S%fZ")
+    output = (
+        args.out
+        if args.out
+        else Path(__file__).resolve().parents[1] / "output" / run_id
+    )
+    try:
+        camera = get_sensor(args.sensor).camera
+        if args.optics:
+            camera = CameraSpec.from_json(args.optics, base=camera)
+        report = run(
+            output,
+            backend=args.backend,
+            sensor=args.sensor,
+            shape=args.shape,
+            depth_m=args.depth_mm / 1_000,
+            slide_m=args.slide_mm / 1_000,
+            steps=args.steps,
+            save_every=args.save_every,
+            radius_m=args.radius_mm / 1_000,
+            hydroelastic_modulus_pa=args.hydroelastic_modulus_pa,
+            overwrite=args.overwrite,
+            capture_camera=args.camera or args.video,
+            tactile_camera=camera if args.tactile_camera else None,
+            force_resolution=tuple(args.force_resolution),
+            reference_m=tuple(v / 1000 for v in args.reference_mm),
+            offset_m=tuple(v / 1000 for v in args.offset_mm),
+            release=args.release,
+        )
+        if args.video:
+            from gentac.visualization import plot_combined_video
+
+            plot_combined_video(output, overwrite=args.overwrite)
+    except (ValueError, OSError, RuntimeError) as exc:
+        parser.error(str(exc))
+    if report["surface_diagnostics"]["max_nonpositive_xy_faces"]:
+        print(
+            "Warning: the reconstructed surface folded in XY; inspect run.json and surface_xyz_m."
+        )
+    print(
+        f"{output.resolve()}\n"
+        f"Surface down: {1e3 * report['max_surface_down_m']:.3f} mm, "
+        f"marker in-plane: {1e3 * report['max_marker_in_plane_m']:.3f} mm, "
+        f"surface overlap: {1e3 * report['max_surface_overlap_m']:.3f} mm, "
+        f"peak compression: {report['contact']['peak_compression_n']:.4f} N"
+    )
+
+
+if __name__ == "__main__":
+    main()
