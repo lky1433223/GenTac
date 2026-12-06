@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -218,40 +218,40 @@ wheels = [
 
 [package.optional-dependencies]
 cublas = [
-    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-cublas", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-cuda-nvrtc", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 cudart = [
-    { name = "nvidia-cuda-runtime", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-cuda-runtime", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 cufft = [
-    { name = "nvidia-cufft", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-cufft", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-nvjitlink", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 cufile = [
-    { name = "nvidia-cufile", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')" },
+    { name = "nvidia-cufile", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 cupti = [
-    { name = "nvidia-cuda-cupti", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-cuda-cupti", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 cusolver = [
-    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
-    { name = "nvidia-cusolver", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-cublas", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-cusolver", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-cusparse", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-nvjitlink", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 cusparse = [
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-cusparse", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+    { name = "nvidia-nvjitlink", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 nvjitlink = [
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-nvjitlink", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 nvrtc = [
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-cuda-nvrtc", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 nvtx = [
-    { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "nvidia-nvtx", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
 ]
 
 [[package]]
@@ -344,6 +344,29 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/ed/b4/e5857aaf3896ac8047ecb671626fef27a992fac313250f7d263f96d4a1aa/dracopy-2.2.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:8757de610489438ec4ff49beb33036791df323dfb2ff9aa71a09b4f730b933e5", size = 6039932, upload-time = "2026-10-07T20:37:03.282Z" },
     { url = "https://files.pythonhosted.org/packages/e7/31/7b39252c72eedaeb662b2ddaeec98f1a0426b8dc567105f17f344939aec2/dracopy-2.2.0-cp314-cp314t-win32.whl", hash = "sha256:d41afdac5c018620afca3b332ef779f4408fd87b70b699fe4920b181c8d2e3cb", size = 4619599, upload-time = "2026-10-07T20:37:06.044Z" },
     { url = "https://files.pythonhosted.org/packages/1f/c0/1e157cac1a967a6647db16418e2f6d81b21844aa42ba45be25d2339f34ad/dracopy-2.2.0-cp314-cp314t-win_amd64.whl", hash = "sha256:225bd07673fbbcc3806aae7fb145f1b4b1e2f5da6289a0b6e98c31412862e08a", size = 5318179, upload-time = "2026-10-07T20:37:04.646Z" },
+]
+
+[[package]]
+name = "drjit"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4d/44/1b2c3b5a665379b8e7e6ed0dcfe23df079cffc647c5b5bd9a6799dfe7363/drjit-1.5.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:2143b365c4ee8d20efc69e92af22617b750719b9f12331067effaf66854c0e59", size = 4208795, upload-time = "2026-08-07T07:15:45.521Z" },
+    { url = "https://files.pythonhosted.org/packages/00/e5/b00adab7aaa07d26a49f1b84802df471beb5c24a5eba8fd3f3d6e6da6e4b/drjit-1.5.0-cp312-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:e15ac04290184da319d8658397c8cfac7f94365fcd4af85bc335574962a1a686", size = 5254512, upload-time = "2026-08-07T07:15:46.97Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/db/fd29fab81172ac464eb8123012835e01a5653b0009996f541d6a602150a5/drjit-1.5.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4e09b4ca25917a05a59c6e857d2a1cb93ff523afa40556eef2cbabd4f40d05c5", size = 4952960, upload-time = "2026-08-07T07:15:48.349Z" },
+    { url = "https://files.pythonhosted.org/packages/32/0c/71430c6cee74e04ee15cd9f434d70da00766a340735629f2387cefeddf12/drjit-1.5.0-cp312-abi3-win_amd64.whl", hash = "sha256:3b26bdc2aa2ff2aad9a3d8ea11f6516f3d49d9269f8daab37ba9ca1eefb39d0f", size = 4260090, upload-time = "2026-08-07T07:15:49.765Z" },
+    { url = "https://files.pythonhosted.org/packages/92/85/2666b682d87b36c962a865bad539836de631691031132b9f4506002af9c7/drjit-1.5.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:67806aa851b8d7ed193c2d941eaf8d7e4d19f3141fdee01415292867e89e8b97", size = 4192961, upload-time = "2026-08-07T07:15:51.193Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/89/48158eef2645706f749d97d88579db810506631826071419dc0a930d03ce/drjit-1.5.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7e41f75d66ea72dd1ca0013ea9b53026bb5a05a2c22d8c5afa4d94d78b2da876", size = 5253346, upload-time = "2026-08-07T07:15:52.483Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/40/49ccee53b8c923053b309cc33cc4eb8fa1146d4ba77e1d47aa9d304861a2/drjit-1.5.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:640a8c607fe48a6f440d346649f1d39e6a0aa579a6f4c782d8451862d0929c04", size = 4954435, upload-time = "2026-08-07T07:15:53.825Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/3f/ca05b2cc3cbb09d1cc55738c52993ea28f47033582bee993303db8a3474e/drjit-1.5.0-cp312-cp312-win_amd64.whl", hash = "sha256:fd76fe9a48df54f2defcf467041a12c785735e1cf05c9883d3575dc2bdb6f684", size = 4261033, upload-time = "2026-08-07T07:15:55.099Z" },
+    { url = "https://files.pythonhosted.org/packages/af/62/af65164239a8fc0f5a473c63438aa6d29d23bfdedcda931fbc33985c8453/drjit-1.5.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:05a2f4736aad8aebf74a2813b8293f71e0550401fb33abd4f284e822314549a5", size = 4193205, upload-time = "2026-08-07T07:15:56.557Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/c8/42a9754f5351b694e43ccd0396ac1f2121d143d32ec87d07ca92031c58f9/drjit-1.5.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7badb25b04af3af447d8b63e9de69dadefeff03e5d5f9a5273edd08650094d98", size = 5253257, upload-time = "2026-08-07T07:15:57.925Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/c2/01664e2107b500a5468f1f214baabe25c872ef095f6cd591ec2ad8892ccc/drjit-1.5.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:33a4b146cc56a02ea0dd9c43034277c59ae3c5dd3490678c2cbc8ef69a1e8c93", size = 4954284, upload-time = "2026-08-07T07:15:59.208Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/4b/00984b0b7ca3aeed16f48e38dfc853c6e0dda962323fbd45f28a63b3d5a6/drjit-1.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:05d0d13c69e5278d32848b3df75ee76f370db5f267393812f21de848ee84d451", size = 4260966, upload-time = "2026-08-07T07:16:00.567Z" },
+    { url = "https://files.pythonhosted.org/packages/92/b2/c133ef8e68fdf901a8d5f3f76de408be8297c11b4e63bfee4cfde9b84ef1/drjit-1.5.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:633a7f78393a7595aa900b170a5eef68774662f8f5cc489f7a907e56c64e3ea8", size = 4193903, upload-time = "2026-08-07T07:16:01.888Z" },
+    { url = "https://files.pythonhosted.org/packages/23/bf/b4452a48c2c6dd7db6b392c5f39d870b89602ce862102fb4731d036fde68/drjit-1.5.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:ce1eb6abdea645bb6da00096aef93ea71a4358e8967488875c6d7053d7c3d420", size = 5253405, upload-time = "2026-08-07T07:16:03.249Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/3f/0609d050c2d06873edebce12f64dcdff29f7e256788e3c43b65ab15aa562/drjit-1.5.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0baf0ff1e69ee86b4c6738ff5d5788946e2bef409466756dc57c0ab07ddeaee6", size = 4954306, upload-time = "2026-08-07T07:16:04.769Z" },
+    { url = "https://files.pythonhosted.org/packages/55/92/02a16122365d5c176ecbfa834ca9eabd9f548add06ec278395fb72996167/drjit-1.5.0-cp314-cp314-win_amd64.whl", hash = "sha256:c92760183a1c15c14be06da4cd3418997e9bf12c9af86335e123666bbdd46507", size = 4359142, upload-time = "2026-08-07T07:16:06.603Z" },
 ]
 
 [[package]]
@@ -515,10 +538,16 @@ dependencies = [
     { name = "trimesh" },
 ]
 
+[package.optional-dependencies]
+pathtrace = [
+    { name = "mitsuba" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "genesis-world", specifier = "==1.4.6" },
     { name = "matplotlib" },
+    { name = "mitsuba", marker = "extra == 'pathtrace'", specifier = ">=3.9.1" },
     { name = "numpy" },
     { name = "pillow" },
     { name = "quadrants" },
@@ -526,6 +555,7 @@ requires-dist = [
     { name = "torch" },
     { name = "trimesh" },
 ]
+provides-extras = ["pathtrace"]
 
 [[package]]
 name = "glfw"
@@ -885,6 +915,32 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+]
+
+[[package]]
+name = "mitsuba"
+version = "3.9.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "drjit" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1e/59/3473acbb0df044d3cf9bedbeeb3603d1de2b86e246db005be2736ca7302b/mitsuba-3.9.1-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:58038e600ef78b22934a5a2efd28cfad1075d2466018b54fa111630dc7786194", size = 52359784, upload-time = "2026-08-07T10:43:23.194Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/7d/6dd1f79e4215298766fdd08114c67e125a92aaff0b4530b7ce7d5a41215e/mitsuba-3.9.1-cp312-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a75fb6fbff45383dfeceda97713ea1246a27f628d353e0a8f1b11e5329904ce2", size = 54058137, upload-time = "2026-08-07T10:44:16.894Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/e7/4ddd6ff024d1b07d85c693201ef0e367906fb8c7378ec3508b21b95e3bd3/mitsuba-3.9.1-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:67d9cea9e0ee75295ad3692ef12360e285e679be01e8ff1997ef4c38925f5a13", size = 62576170, upload-time = "2026-08-07T10:45:12.924Z" },
+    { url = "https://files.pythonhosted.org/packages/07/c6/379dd96003d16dbe16eaacbfecf11925b4124a3dda7fb472e17a33c94527/mitsuba-3.9.1-cp312-abi3-win_amd64.whl", hash = "sha256:d9486bf1c7661d40986fdc03979347a8745d8494898393c42757e3fa9d806330", size = 45348210, upload-time = "2026-08-07T10:46:05.03Z" },
+    { url = "https://files.pythonhosted.org/packages/42/10/09e939197014a71acb586323c3c5f344c0f96cf74b2a82e90a48b85a10cd/mitsuba-3.9.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:92dbad51558b13246c557fa94e33e8eac93d42af2ec992de9b55d10bfd5d6c20", size = 52328896, upload-time = "2026-08-07T10:43:15.663Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/d5/ae3d579533c91054e14d836a397de6ff9e03bae12bcf086bd149ec073702/mitsuba-3.9.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:5324efdd30d63802441fd093ea5b6a09e5c89c7613c83222e673434f3c23dd6d", size = 54047778, upload-time = "2026-08-07T10:44:09.247Z" },
+    { url = "https://files.pythonhosted.org/packages/93/43/03a84dca9da60dd98cead71f6ce430002d8f6d6e316d812c76017042d121/mitsuba-3.9.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:81e4f8eb00e5e95dcea4c3f69439801d4cc43994f061fd3a9f7b3149e492ba55", size = 62564901, upload-time = "2026-08-07T10:45:04.493Z" },
+    { url = "https://files.pythonhosted.org/packages/01/e6/40c4880af59aea4cedf1ea085f602c2df1ebc38cd4b431a0c98bafe35ee1/mitsuba-3.9.1-cp312-cp312-win_amd64.whl", hash = "sha256:634a404a46c0bdaa05343798c3cd2442085b7e2af955ad82ee0302d96c98cd61", size = 45386702, upload-time = "2026-08-07T10:45:58.263Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/a4/f1011427a0118a05d329755814d8594a8f3688de3b8d7722bdfe6411bb8d/mitsuba-3.9.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:ab829531fa2766510ffc0d5f53bb91267b049e06854d97531a0fc591207debc2", size = 52328893, upload-time = "2026-08-07T10:43:30.719Z" },
+    { url = "https://files.pythonhosted.org/packages/25/dd/9bc26f8c18538a69f9c3bff7b7b6c9ba9003400e98cb9b1a70bf451a907d/mitsuba-3.9.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:6af7e8abfb317001cdaa069949d8703381132d960a506a0dc50cf3a033d1ac6a", size = 54047833, upload-time = "2026-08-07T10:44:24.597Z" },
+    { url = "https://files.pythonhosted.org/packages/1a/83/630c3022e3207e4e918c2b4982689c3a98f92fa85d3d5056be0755ac85f2/mitsuba-3.9.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:8959e8de33427cf4d9b515a52d741dca7624e7c17094c5849f123a96504ca123", size = 62564320, upload-time = "2026-08-07T10:45:21.097Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/07/931614ca1cadd51837b56aad84651a242188bf761cc69d5cc82258ef5d7c/mitsuba-3.9.1-cp313-cp313-win_amd64.whl", hash = "sha256:51e0a09b1cc59fb7b88013db622489f9bec718c7c25bd2fa239ae9ed4218dbf1", size = 45386284, upload-time = "2026-08-07T10:46:11.696Z" },
+    { url = "https://files.pythonhosted.org/packages/27/63/aa281237261d780a6fc8b38cf4b2ce7c12bc48f26887c7b03ffb3f4b2982/mitsuba-3.9.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:17c31f2690c936fc748a68123305289cff6b6a55d85eea4af7ce8b27f8d70a73", size = 52335046, upload-time = "2026-08-07T10:43:38.024Z" },
+    { url = "https://files.pythonhosted.org/packages/62/ae/b15e72cf78b9f8c3a8311c3f56b200d716f2e29f30d2a6ce58a02cf0d0f3/mitsuba-3.9.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0fb76edaed5075fd51309aa17c3a0d676b82c21d9457012d308ff1c2296a612c", size = 54050355, upload-time = "2026-08-07T10:44:31.856Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/21/3f074ed13364a28651a1610100d9ea1f071f179ebe522876211f800220af/mitsuba-3.9.1-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:10bb1c2342404fd39dba025849f238720cee2dbbd8c779a2fb71bf566d501d58", size = 62565913, upload-time = "2026-08-07T10:45:29.545Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/f2/b58b37cf6d7018296aa224cfcfcf6e6844609d6ab50f4f04c8e3a6e9d411/mitsuba-3.9.1-cp314-cp314-win_amd64.whl", hash = "sha256:3c16729411518f9dc81cf38dbc24180f0b4c65dbefc402e90f6a61067256980c", size = 46288508, upload-time = "2026-08-07T10:46:18.679Z" },
 ]
 
 [[package]]

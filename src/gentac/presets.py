@@ -1,6 +1,7 @@
 """Sensor definitions shared by fixed benches and robot fingers."""
 
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from .sensor import (
     MINI_GEL,
@@ -10,7 +11,9 @@ from .sensor import (
     HousingSpec,
     MarkerGrid,
 )
-from .tactile_camera import CameraSpec, Led
+from .tactile_camera import CameraSpec
+
+_OPTICS = Path(__file__).with_name("optics")
 
 _SOURCE = (
     "https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/"
@@ -36,7 +39,7 @@ SENSORS = {
         MINI_GEL,
         MINI_HOUSING,
         MINI_MARKERS,
-        CameraSpec(profile="gelsight_mini", marker_reflectance=0.1, blur_sigma_px=0.65),
+        CameraSpec.from_json(_OPTICS / "gelsight_mini.json"),
         _SOURCE + "gelsight_mini/gsmini_cfg.py",
     ),
     "xense_n1": SensorSpec(
@@ -50,32 +53,7 @@ SENSORS = {
             tapered=True,
         ),
         MarkerGrid(columns=18, rows=33, margin_m=0.0005),
-        # Effective light gains fitted to a low-frequency OmniVTA demo frame.
-        # These virtual emitters do not specify the physical N1 LED assembly.
-        CameraSpec(
-            width_px=400,
-            height_px=700,
-            standoff_m=0.017,
-            marker_diameter_m=0.00026,
-            marker_reflectance=0.12,
-            blur_sigma_px=0.85,
-            lights=(),
-            ambient_rgb=(0.066, 0.261, 0.431),
-            diffuse_rgb=(0.72, 0.72, 0.72),
-            specular_rgb=(0.08, 0.08, 0.08),
-            shininess=24,
-            leds=tuple(
-                Led((x, y, -0.009), (-x, -0.55 * y, 0.013), color)
-                for x, y, color in (
-                    (-0.012, -0.00495, (0.535, 0, 0)),
-                    (-0.012, 0.00495, (0.270, 0.774, 0.109)),
-                    (0.012, -0.00495, (1.187, 0, 0)),
-                    (0.012, 0.00495, (0.697, 0, 0)),
-                    (0, -0.019, (0.235, 0.542, 0.895)),
-                    (0, 0.019, (0.319, 0.622, 1.284)),
-                )
-            ),
-        ),
+        CameraSpec.from_json(_OPTICS / "xense_n1.json"),
         "https://www.xenserobotics.com/zh/product/367/detail/10",
     ),
     "gf225": SensorSpec(
@@ -83,14 +61,7 @@ SENSORS = {
         replace(MINI_GEL, size_m=(0.027, 0.029, 0.002)),
         HousingSpec(overhang_m=0.0005, thickness_m=0.024, overhang_y_m=0.0015),
         MarkerGrid(columns=15, rows=15, margin_m=0.0015),
-        CameraSpec(
-            width_px=480,
-            height_px=480,
-            standoff_m=0.024,
-            profile="gf225",
-            marker_reflectance=0.1,
-            blur_sigma_px=0.85,
-        ),
+        CameraSpec.from_json(_OPTICS / "gf225.json"),
         _SOURCE + "gf225/gf225_cfg.py",
     ),
 }
@@ -101,3 +72,44 @@ def get_sensor(name: str) -> SensorSpec:
     if name not in SENSORS:
         raise ValueError(f"Unknown sensor {name!r}, choose from {', '.join(SENSORS)}")
     return SENSORS[name]
+
+
+RENDERERS = ("raster", "pathtrace", "legacy", "analytic")
+
+
+def camera_for(
+    sensor: str,
+    renderer: str | None = None,
+    optics: Path | None = None,
+    spp: int | None = None,
+) -> CameraSpec:
+    """Select the sensor's own optical design, then apply explicit overrides."""
+    camera = get_sensor(sensor).camera
+    if renderer == "legacy":
+        if sensor == "xense_n1":
+            camera = CameraSpec.from_json(_OPTICS / "xense_n1_legacy.json")
+        else:
+            camera = replace(camera, profile=sensor, leds=())
+    elif renderer == "analytic":
+        camera = replace(
+            camera, profile="analytic", leds=(), lights=CameraSpec().lights
+        )
+    elif renderer in ("raster", "pathtrace"):
+        camera = replace(camera, profile=renderer)
+    elif renderer is not None:
+        raise ValueError(f"Unknown renderer {renderer}")
+    if optics:
+        configured = CameraSpec.from_json(optics, base=camera)
+        if renderer in ("raster", "pathtrace") and configured.profile in (
+            "raster",
+            "pathtrace",
+        ):
+            configured = replace(configured, profile=renderer)
+        if renderer and configured.profile != camera.profile:
+            raise ValueError("Renderer conflicts with the optics file profile")
+        camera = configured
+    if spp is not None:
+        if camera.profile != "pathtrace":
+            raise ValueError("--spp requires pathtrace")
+        camera = replace(camera, spp=spp)
+    return camera

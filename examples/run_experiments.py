@@ -10,7 +10,7 @@ from pathlib import Path
 
 from gentac.bench import SHAPES
 from gentac.indentation import BACKENDS
-from gentac.presets import SENSORS
+from gentac.presets import RENDERERS, SENSORS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,6 +25,12 @@ def main() -> None:
     parser.add_argument("--video", action="store_true")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--renderer",
+        choices=RENDERERS,
+        help="Sensor raster (default), pathtrace, legacy preset or analytic lighting",
+    )
+    parser.add_argument("--spp", type=int, help="Path samples per pixel")
     args = parser.parse_args()
     grasp = args.experiment == "grasp"
     if grasp and args.shape:
@@ -45,6 +51,10 @@ def main() -> None:
         name = f"{args.experiment}-{sensor}-{backend}-{shape}"
         dest = out / name
         options = ["--backend", backend, "--sensor", sensor, "--out", str(dest)]
+        if args.renderer:
+            options += ["--renderer", args.renderer]
+        if args.spp is not None:
+            options += ["--spp", str(args.spp)]
         if not grasp:
             options += [
                 "--shape",

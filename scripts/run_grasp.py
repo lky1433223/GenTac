@@ -5,8 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from gentac.indentation import BACKENDS
-from gentac.presets import SENSORS, get_sensor
-from gentac.tactile_camera import CameraSpec
+from gentac.presets import RENDERERS, SENSORS, camera_for
 
 
 def main() -> None:
@@ -54,9 +53,17 @@ def main() -> None:
     parser.add_argument("--optics", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--renderer",
+        choices=RENDERERS,
+        help="Sensor raster (default), pathtrace, legacy preset or analytic lighting",
+    )
+    parser.add_argument("--spp", type=int, help="Path samples per pixel")
     args = parser.parse_args()
-    if args.optics and not args.tactile_camera:
-        parser.error("--optics requires the tactile camera")
+    if (
+        args.optics or args.renderer or args.spp is not None
+    ) and not args.tactile_camera:
+        parser.error("Optics options require the tactile camera")
     if args.backend == "mpm" and args.hydroelastic_modulus_pa is not None:
         parser.error("--hydroelastic-modulus-pa is specific to FEM + SAP")
     from gentac.grasp import run
@@ -78,11 +85,7 @@ def main() -> None:
             hydroelastic_modulus_pa=args.hydroelastic_modulus_pa,
             capture_camera=args.camera or args.video,
             tactile_camera=args.tactile_camera,
-            optics=CameraSpec.from_json(
-                args.optics, base=get_sensor(args.sensor).camera
-            )
-            if args.optics
-            else None,
+            optics=camera_for(args.sensor, args.renderer, args.optics, args.spp),
             force_resolution=tuple(args.force_resolution),
             reference_m=tuple(value / 1000 for value in args.reference_mm),
             overwrite=args.overwrite,

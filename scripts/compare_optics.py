@@ -19,6 +19,10 @@ def main() -> None:
     parser.add_argument("--order", choices=("rgb", "bgr"), required=True)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument(
+        "--renderer", choices=("raster", "pathtrace", "legacy"), default="raster"
+    )
+    parser.add_argument("--spp", type=int)
     args = parser.parse_args()
     output = args.out or Path(__file__).resolve().parents[1] / "output" / datetime.now(
         UTC
@@ -27,6 +31,8 @@ def main() -> None:
         report, preview = compare_spheres(
             args.source,
             args.sensor,
+            renderer=args.renderer,
+            spp=args.spp,
             radius_mm=args.radius_mm,
             pitch_mm=args.pitch_mm,
             bgr=args.order == "bgr",
@@ -36,7 +42,7 @@ def main() -> None:
             json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
         preview.save(output / "comparison.png")
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
         parser.error(str(exc))
     print(output.resolve(), report["mean"])
 

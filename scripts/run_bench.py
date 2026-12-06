@@ -10,8 +10,7 @@ from gentac.indentation import (
     DEFAULT_RADIUS_M,
     run,
 )
-from gentac.presets import SENSORS, get_sensor
-from gentac.tactile_camera import CameraSpec
+from gentac.presets import RENDERERS, SENSORS, camera_for
 
 
 def main() -> None:
@@ -71,9 +70,17 @@ def main() -> None:
         action="store_true",
         help="Withdraw in the final 30%% of the trajectory",
     )
+    parser.add_argument(
+        "--renderer",
+        choices=RENDERERS,
+        help="Sensor raster (default), pathtrace, legacy preset or analytic lighting",
+    )
+    parser.add_argument("--spp", type=int, help="Path samples per pixel")
     args = parser.parse_args()
-    if args.optics and not args.tactile_camera:
-        parser.error("--optics requires the tactile camera")
+    if (
+        args.optics or args.renderer or args.spp is not None
+    ) and not args.tactile_camera:
+        parser.error("Optics options require the tactile camera")
     if args.backend == "mpm" and args.hydroelastic_modulus_pa is not None:
         parser.error("--hydroelastic-modulus-pa is specific to FEM + SAP")
     run_id = datetime.now(UTC).strftime("indent-%Y%m%dT%H%M%S%fZ")
@@ -83,9 +90,7 @@ def main() -> None:
         else Path(__file__).resolve().parents[1] / "output" / run_id
     )
     try:
-        camera = get_sensor(args.sensor).camera
-        if args.optics:
-            camera = CameraSpec.from_json(args.optics, base=camera)
+        camera = camera_for(args.sensor, args.renderer, args.optics, args.spp)
         report = run(
             output,
             backend=args.backend,

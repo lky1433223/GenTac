@@ -1,15 +1,67 @@
 """Evaluate the camera response on annotated spherical calibration contacts."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 from .photometry import optical_delta
+from .presets import camera_for, get_sensor
+from .refraction import rays
+from .tactile_camera import render_tactile
+
+
+def _sphere_images(sensor, renderer, shape, centers, radii, radius, pitch, spp):
+    # Project each annotated center back to the resting coating. The pitch
+    # fixes the paraxial magnification, not an independently calibrated lens.
+    gel = get_sensor(sensor).gel
+    if gel.crown_m:
+        raise ValueError("The annotated sphere protocol assumes a flat gel")
+    w, h, z = gel.size_m
+    height, width = shape
+    camera = camera_for(sensor, renderer, spp=spp)
+    plane = camera.interface_z_m
+    focal = (camera.standoff_m + plane + (z - plane) / camera.ior) / pitch
+    camera = replace(camera, width_px=width, height_px=height, focal_length_px=focal)
+    origin, direction, _ = rays(
+        (centers + 0.5 - [width / 2, height / 2]) / focal,
+        -camera.standoff_m,
+        plane,
+        camera.ior,
+    )
+    contact = origin + direction * ((z - plane) / direction[:, 2:3])
+    nx, ny = np.ceil(np.array([w, h]) / (pitch * 6)).astype(int) + 1
+    x, y = np.meshgrid(np.linspace(-w / 2, w / 2, nx), np.linspace(-h / 2, h / 2, ny))
+    rest = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, z)))
+    ids = np.arange(x.size).reshape(ny, nx)[:-1, :-1].ravel()
+    faces = (ids[:, None, None] + np.array([[0, 1, nx], [nx, 1, nx + 1]])).reshape(
+        -1, 3
+    )
+    for i in range(len(centers) + 1):
+        surface = rest.copy()
+        if i:
+            r = radii[i - 1] * pitch
+            r2 = np.sum((rest[:, :2] - contact[i - 1, :2]) ** 2, axis=1)
+            inside = r2 < r * r
+            surface[inside, 2] += np.sqrt(radius**2 - r * r) - np.sqrt(
+                radius**2 - r2[inside]
+            )
+        data, _ = render_tactile(
+            rest, surface[None], faces, np.empty((1, 0, 3)), camera
+        )
+        yield data["tactile_rgb"][0].astype(float)
 
 
 def compare_spheres(
-    source: Path, profile: str, *, radius_mm: float, pitch_mm: float, bgr: bool
+    source: Path,
+    profile: str,
+    *,
+    radius_mm: float,
+    pitch_mm: float,
+    bgr: bool,
+    renderer: str = "raster",
+    spp: int | None = None,
 ) -> tuple[dict, Image.Image]:
     """Compare RGB changes inside each annotated disk using ideal sphere normals."""
     if not np.isfinite([radius_mm, pitch_mm]).all() or min(radius_mm, pitch_mm) <= 0:
@@ -40,6 +92,25 @@ def compare_spheres(
         bg = bg[..., ::-1]
         frames = frames[..., ::-1]
     h, w = bg.shape[:2]
+    physical = renderer in ("raster", "pathtrace")
+    if physical:
+        simulated = _sphere_images(
+            profile,
+            renderer,
+            (h, w),
+            centers,
+            radii,
+            radius_mm / 1000,
+            pitch_mm / 1000,
+            spp,
+        )
+        baseline = next(simulated)
+    elif renderer == "legacy" and spp is None:
+        baseline = bg
+    else:
+        raise ValueError(
+            "Choose raster, pathtrace or legacy. Only pathtrace accepts spp."
+        )
     records = []
     preview = Image.new("RGB", (3 * 240, 34 + min(3, len(frames)) * 240), "#111923")
     draw = ImageDraw.Draw(preview)
@@ -55,14 +126,20 @@ def compare_spheres(
         x, y = x[inside], y[inside]
         if len(x) < 3:
             raise ValueError("Contact disk has too few pixels")
-        nx, ny = (x - cx) * pitch_mm / radius_mm, (y - cy) * pitch_mm / radius_mm
-        n = np.column_stack((nx, ny, -np.sqrt(1 - nx * nx - ny * ny)))
-        xy = np.column_stack(((x + 0.5) / w, (y + 0.5) / h))
-        predicted = np.clip(bg[y, x] + optical_delta(profile, xy, n), 0, 255)
+        if physical:
+            pred = next(simulated)
+            predicted = pred[y, x]
+        else:
+            nx, ny = (x - cx) * pitch_mm / radius_mm, (y - cy) * pitch_mm / radius_mm
+            n = np.column_stack((nx, ny, -np.sqrt(1 - nx * nx - ny * ny)))
+            xy = np.column_stack(((x + 0.5) / w, (y + 0.5) / h))
+            predicted = np.clip(bg[y, x] + optical_delta(profile, xy, n), 0, 255)
+            pred = bg.copy()
+            pred[y, x] = predicted
         actual = frames[i, y, x].astype(float)
         err = np.abs(actual - predicted)
         delta = actual - bg[y, x]
-        signal = predicted - bg[y, x]
+        signal = predicted - baseline[y, x]
         correlation = (
             float(np.corrcoef(delta.ravel(), signal.ravel())[0, 1])
             if delta.std() and signal.std()
@@ -71,6 +148,7 @@ def compare_spheres(
         records.append(
             {
                 "frame": i,
+                "delta_mae": float(np.abs(delta - signal).mean()),
                 "mae": float(err.mean()),
                 "flat_mae": float(np.abs(delta).mean()),
                 "correlation": correlation,
@@ -79,8 +157,6 @@ def compare_spheres(
         if i < 3:
             size = int(np.ceil(r * 1.35))
             crop = (int(cx) - size, int(cy) - size, int(cx) + size, int(cy) + size)
-            pred = bg.copy()
-            pred[y, x] = predicted
             errors = np.zeros_like(bg)
             errors[y, x] = err
             for j, frame in enumerate((frames[i], pred, errors)):
@@ -90,7 +166,7 @@ def compare_spheres(
                     (j * 240, 34 + i * 240),
                 )
     averages = {}
-    for key in ("mae", "flat_mae", "correlation"):
+    for key in ("mae", "delta_mae", "flat_mae", "correlation"):
         values = [item[key] for item in records if item[key] is not None]
         averages[key] = float(np.mean(values)) if values else None
     return {
@@ -99,7 +175,13 @@ def compare_spheres(
         "radius_mm": radius_mm,
         "pitch_mm": pitch_mm,
         "input_order": "BGR" if bgr else "RGB",
-        "method": "Ideal sphere normals, recorded flat field, annotated disk only, no mechanics or marker synthesis",
+        "renderer": renderer,
+        "spp": camera_for(profile, renderer, spp=spp).spp
+        if renderer == "pathtrace"
+        else None,
+        "method": "Simulated ideal spherical cap and simulated flat field, annotated disk only, no mechanics or markers"
+        if physical
+        else "Ideal sphere normals, recorded flat field, annotated disk only, no mechanics or marker synthesis",
         "mean": averages,
         "frames": records,
     }, preview

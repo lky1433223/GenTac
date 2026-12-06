@@ -1,0 +1,12 @@
+{
+  "profile": "raster", "width_px": 320, "height_px": 240, "standoff_m": 0.020,
+  "marker_diameter_m": 0.0007, "marker_reflectance": 0.10, "blur_sigma_px": 0.65,
+  "interface_z_m": -0.006, "ior": 1.41, "absorption_m_inv": 4, "scattering_m_inv": 2,
+  "diffuse_rgb": [0.74, 0.74, 0.74], "roughness": 0.45, "gloss": 0.045,
+  "exposure": 2.8, "gamma": 2.2, "led_radius_m": 0.0005,
+  "leds": [
+    {"position_m":[0,-0.011,-0.004],"axis":[0,0.011,0.0085],"rgb":[1.0,0.04,0.04]},
+    {"position_m":[0.012,0.006,-0.004],"axis":[-0.012,-0.006,0.0085],"rgb":[0.04,1.2,0.04]},
+    {"position_m":[-0.012,0.006,-0.004],"axis":[0.012,-0.006,0.0085],"rgb":[0.04,0.04,1.2]}
+  ]
+}
