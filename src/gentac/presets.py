@@ -64,6 +64,14 @@ SENSORS = {
         CameraSpec.from_json(_OPTICS / "gf225.json"),
         _SOURCE + "gf225/gf225_cfg.py",
     ),
+    "lab_white": SensorSpec(
+        "lab_white",
+        replace(MINI_GEL, size_m=(0.024, 0.024, 0.004)),
+        HousingSpec(overhang_m=0.001, thickness_m=0.022),
+        MarkerGrid(columns=13, rows=13, margin_m=0.001),
+        CameraSpec.from_json(_OPTICS / "lab_white.json"),
+        "GenTac square test fixture, provisional geometry and white LEDs",
+    ),
 }
 
 
@@ -82,9 +90,12 @@ def camera_for(
     renderer: str | None = None,
     optics: Path | None = None,
     spp: int | None = None,
+    texture: Path | None = None,
 ) -> CameraSpec:
     """Select the sensor's own optical design, then apply explicit overrides."""
     camera = get_sensor(sensor).camera
+    if sensor == "lab_white" and renderer == "legacy":
+        raise ValueError("lab_white has no calibrated legacy renderer")
     if renderer == "legacy":
         if sensor == "xense_n1":
             camera = CameraSpec.from_json(_OPTICS / "xense_n1_legacy.json")
@@ -92,7 +103,14 @@ def camera_for(
             camera = replace(camera, profile=sensor, leds=())
     elif renderer == "analytic":
         camera = replace(
-            camera, profile="analytic", leds=(), lights=CameraSpec().lights
+            camera,
+            profile="analytic",
+            leds=(),
+            lights=tuple(
+                replace(light, rgb=(0.33,) * 3) for light in CameraSpec().lights
+            )
+            if sensor == "lab_white"
+            else CameraSpec().lights,
         )
     elif renderer in ("raster", "pathtrace"):
         camera = replace(camera, profile=renderer)
@@ -108,6 +126,12 @@ def camera_for(
         if renderer and configured.profile != camera.profile:
             raise ValueError("Renderer conflicts with the optics file profile")
         camera = configured
+    if texture is not None:
+        from PIL import Image
+
+        with Image.open(texture) as image:
+            image.verify()
+        camera = replace(camera, texture_path=texture)
     if spp is not None:
         if camera.profile != "pathtrace":
             raise ValueError("--spp requires pathtrace")

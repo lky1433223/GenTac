@@ -20,6 +20,7 @@ TEXT, SOFT, DIM, RULE = "#f1f6ff", "#c3d5e8", "#8fa7c1", "#2b4056"
 MINT, GOLD = "#49e2c0", "#ffb866"
 AXES = ("#69c8ff", "#bb9bff", "#ff9271")
 SENSORS = {
+    "lab_white": "白光方形测试传感器",
     "gelsight_mini": "GelSight Mini",
     "gf225": "GF225",
     "xense_n1": "千觉  夸克 N1",
@@ -471,7 +472,7 @@ def _row(canvas, draw, s, i, y, title, accent, limits, grasp, second):
         draw,
         2495,
         y + 37,
-        f"{len(s.markers)} 个标记     /     {s.rgb.shape[2]} × {s.rgb.shape[1]} px",
+        f"{len(s.markers)} 个跟踪点     /     {s.rgb.shape[2]} × {s.rgb.shape[1]} px",
         24,
         DIM,
         False,
@@ -529,7 +530,7 @@ def _row(canvas, draw, s, i, y, title, accent, limits, grasp, second):
     _label(draw, 1354, y + 111, "凝胶三维表面", 25, TEXT, True, "mm")
     canvas.paste(_gel(s, i, limits["down"]), (1194, y + 135))
     _label(
-        draw, 1354, y + 337, f"标记面内位移  ×{limits['mult']}", 23, SOFT, True, "mm"
+        draw, 1354, y + 337, f"材料点面内位移  ×{limits['mult']}", 23, SOFT, True, "mm"
     )
     canvas.paste(_markers(s, i, limits["mult"]), (1194, y + 357))
 
@@ -588,7 +589,7 @@ def _optical_panels(canvas, d, streams, i, limits):
             d.rounded_rectangle((x, y + 90, x + 645, y + 536), radius=12, fill=INSET)
             _fit(canvas, im, x, y + 90, 645, 446)
     d.line((593, 726, 1916, 726), fill=RULE, width=2)
-    _label(d, 2245, 215, "凝胶表面与标记", 32, TEXT, True, "mm")
+    _label(d, 2245, 215, "凝胶表面与跟踪点", 32, TEXT, True, "mm")
     _fit(canvas, _gel(s, i, limits["down"]), 2015, 251, 460, 227)
     _fit(canvas, _markers(s, i, limits["mult"]), 2015, 498, 460, 218)
     _label(
@@ -745,21 +746,23 @@ def _cover(chapters):
     for c in chapters:
         groups.setdefault(c.sensor, (t, c))
         t += c.duration
+    stride = 2406 // max(3, len(groups))
+    width = stride - 37
     for j, (key, (start, c)) in enumerate(groups.items()):
-        x = 94 + j * 802
-        d.rounded_rectangle((x, 461, x + 765, 1116), radius=27, fill=PANEL)
-        _label(d, x + 34, 532, SENSORS[key], 43, TEXT, True)
-        _label(d, x + 726, 532, _stamp(start), 40, MINT, True, "rm", True)
+        x = 94 + j * stride
+        d.rounded_rectangle((x, 461, x + width, 1116), radius=27, fill=PANEL)
+        _label(d, x + 34, 532, SENSORS[key], 36 if len(groups) > 3 else 43, TEXT, True)
+        _label(d, x + width - 39, 532, _stamp(start), 40, MINT, True, "rm", True)
         folder = c.paths[0] if c.mode != "grasp" else c.paths[0] / "left"
         data = _load(folder, ("tactile_rgb", "contact_wrench", "marker_id"))
         idx = int(np.argmin(data["contact_wrench"][:, 2]))
         rgb = data["tactile_rgb"][idx]
-        _fit(canvas, rgb, x + 42, 611, 680, 370)
+        _fit(canvas, rgb, x + 42, 611, width - 85, 370)
         _label(
             d,
-            x + 382,
+            x + width // 2,
             1047,
-            f"{rgb.shape[1]} × {rgb.shape[0]} px      /      {len(data['marker_id'])} 个标记",
+            f"{rgb.shape[1]} × {rgb.shape[0]} px      /      {len(data['marker_id'])} 个跟踪点",
             32,
             SOFT,
             False,

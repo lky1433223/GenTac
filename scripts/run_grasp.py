@@ -59,9 +59,12 @@ def main() -> None:
         help="Sensor raster (default), pathtrace, legacy preset or analytic lighting",
     )
     parser.add_argument("--spp", type=int, help="Path samples per pixel")
+    parser.add_argument(
+        "--texture", type=Path, help="Material image mapped to the resting gel surface"
+    )
     args = parser.parse_args()
     if (
-        args.optics or args.renderer or args.spp is not None
+        args.texture or args.optics or args.renderer or args.spp is not None
     ) and not args.tactile_camera:
         parser.error("Optics options require the tactile camera")
     if args.backend == "mpm" and args.hydroelastic_modulus_pa is not None:
@@ -85,7 +88,9 @@ def main() -> None:
             hydroelastic_modulus_pa=args.hydroelastic_modulus_pa,
             capture_camera=args.camera or args.video,
             tactile_camera=args.tactile_camera,
-            optics=camera_for(args.sensor, args.renderer, args.optics, args.spp),
+            optics=camera_for(
+                args.sensor, args.renderer, args.optics, args.spp, texture=args.texture
+            ),
             force_resolution=tuple(args.force_resolution),
             reference_m=tuple(value / 1000 for value in args.reference_mm),
             overwrite=args.overwrite,

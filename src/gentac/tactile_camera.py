@@ -93,6 +93,8 @@ class CameraSpec:
 
     texture_path: Path | None = None
     texture_has_markers: bool = False
+    draw_markers: bool = True
+    texture_srgb: bool = False
     ambient_rgb: Vector3 = (0.18, 0.18, 0.18)
     diffuse_rgb: Vector3 = (0.74, 0.74, 0.74)
     specular_rgb: Vector3 = (0.0, 0.0, 0.0)
@@ -226,6 +228,8 @@ class CameraSpec:
         object.__setattr__(self, "lights", lights)
         if self.texture_path is not None:
             object.__setattr__(self, "texture_path", Path(self.texture_path).resolve())
+        if type(self.draw_markers) is not bool or type(self.texture_srgb) is not bool:
+            raise ValueError("draw_markers and texture_srgb require boolean values")
         if type(self.texture_has_markers) is not bool or (
             self.texture_has_markers and self.texture_path is None
         ):
@@ -297,10 +301,21 @@ def _material_texture(
         with Image.open(BytesIO(data)) as image:
             tex_width = max(tex_width, image.width)
             tex_height = max(tex_height, image.height)
+            if image.has_transparency_data:
+                rgba = image.convert("RGBA")
+                image = Image.alpha_composite(
+                    Image.new("RGBA", rgba.size, "white"), rgba
+                )
             image = image.convert("RGB").resize(
                 (tex_width, tex_height), Image.Resampling.BILINEAR
             )
             texture = np.asarray(image, dtype=np.float32) / 255.0
+            if camera.texture_srgb:
+                texture = np.where(
+                    texture <= 0.04045,
+                    texture / 12.92,
+                    ((texture + 0.055) / 1.055) ** 2.4,
+                )
         metadata = {
             "texture_source": "image",
             "texture_sha256": sha256(data).hexdigest(),
@@ -436,7 +451,9 @@ def render_tactile(
     if marker_rest.shape != markers.shape[1:] or not np.isfinite(marker_rest).all():
         raise ValueError("Rest marker positions must match the marker tracks")
     marker_xy = (
-        marker_rest[:0, :2] if camera.texture_has_markers else marker_rest[:, :2]
+        marker_rest[:0, :2]
+        if camera.texture_has_markers or not camera.draw_markers
+        else marker_rest[:, :2]
     )
     texture, texture_metadata = _material_texture(
         camera, material_low, material_span, marker_xy

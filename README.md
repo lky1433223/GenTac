@@ -27,6 +27,7 @@ uv run --frozen python scripts/run_grasp.py --backend fem --sensor gelsight_mini
 | [gelsight_mini](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/third_party/TacEx/source/tacex_assets/tacex_assets/sensors/gelsight_mini/gsmini_cfg.py) | 25.25 × 20.75 × 4.5 | 11 × 9 | 320 × 240 |
 | [gf225](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/third_party/TacEx/source/tacex_assets/tacex_assets/sensors/gf225/gf225_cfg.py) | 27 × 29 × 2 | 15 × 15 | 480 × 480 |
 | [xense_n1](https://www.xenserobotics.com/zh/product/367/detail/10) | 18 × 33 × 2–5 | 18 × 33 | 400 × 700 |
+| `lab_white` | 24 × 24 × 4 | 13 × 13 虚拟跟踪点，无印点 | 400 × 400 |
 
 GelSight Mini 与 GF225 均以 UniVTAC 内置 TacEx 的名义尺寸、标记行列数为参考，X 对应 length、Y 对应 width。GF225 的台架外壳为 28 × 32 × 24 mm，使用 24 mm 相机距离近似。这两款凝胶使用平板，标记边距、照明和材料参数未经标定。两者暂用 50 kPa 杨氏模量、0.45 泊松比、1000 kg/m³ 密度和 0.6 摩擦系数。程序不依赖本机的 UniVTAC 仓库。
 
@@ -65,9 +66,22 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --st
 
 台架采用预设凝胶和刚性外壳。外壳固定于世界系，顶面为传感器的 `z = 0`，凝胶底面固定在外壳上。当前外壳只通过粘接约束支撑凝胶，外壳碰撞关闭。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
 
+### 方形白光传感器与实验室贴图
+
+`lab_white` 的独立配置见 [lab_white.json](src/gentac/optics/lab_white.json)。四边 LED 的三个通道等强，白平衡中性。默认 [lab_white.png](src/gentac/optics/lab_white.png) 是 800 × 800 的多尺度灰度随机测试场。外壳 26 × 26 × 22 mm，尺寸、灯位、曝光和材料均为暂定值。两种物理渲染器共用本型号配置，未提供 legacy 标定。
+
+```bash
+uv run --frozen python scripts/run_bench.py --sensor lab_white --shape star --radius-mm 4.5 --slide-mm 1 --release --camera --out output/white-demo
+uv run --frozen python scripts/render_tactile.py output/white-demo --texture ./my_material.png --video
+```
+
+第二条命令只重算光学，在新目录保留相同的力、轨迹和几何。`run_bench.py`、`run_grasp.py` 和 `examples/run_experiments.py` 也支持直接传 `--texture`。命令行路径相对当前目录，优先于光学 JSON 的 `texture_path`。如需固定自己的默认图，可在单独的 JSON 写 `{"texture_path":"my_material.png"}`，通过 `--optics` 加载，路径相对此 JSON。
+
+建议使用正方形、无光照烘焙的 sRGB PNG，亦可用 JPEG、BMP 等 Pillow 可读图像。透明区合成到白底，彩色纹理保留颜色。整图铺满静止接触面一次，左上对应最小 X、最小 Y，非方图会拉伸。UV 绑定材料坐标，随形变移动。默认 `texture_srgb: true` 将颜色转为线性反射率再计算照明，线性输入可设为 false。`draw_markers: false` 关闭额外印点，位移面板的跟踪点仅为物理读数。存档记录贴图路径和 SHA-256。
+
 ### UniVTAC 形状对照
 
-本机短程台架结果（下述 `slide --shape univtac` 预设）：84 组均产生载荷并在末帧卸载，81 组在横滑的 4 个内部采样点均受载。MPM 四面体在 Mini、GF225、N1 分别仅有 3、1、3 个采样点受载。最大几何交叠达到或超过目标压入量的有 15 组，均为 MPM（Mini 2、GF225 12、N1 1）。这些结果用于筛查接触问题，尚无对应实物精度验证。
+当前 `--sensor all` 包含 lab_white，双后端共 112 组。选择 legacy 时跳过没有标定的 lab_white。此前在 Mini、GF225 和 N1 上用 `slide --shape univtac` 运行的 84 组均产生载荷并在末帧卸载，81 组在横滑的 4 个内部采样点均受载。MPM 四面体在 Mini、GF225、N1 分别仅有 3、1、3 个采样点受载。最大几何交叠达到或超过目标压入量的有 15 组，均为 MPM（Mini 2、GF225 12、N1 1）。这些结果用于筛查接触问题，尚无对应实物精度验证。
 
 形状名参考 [UniVTAC 的 14 个接触类别](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/encoder/dataloader.py#L116)。本地未提供对应的 `Bar_*.usd`，下列几何由 GenTac 参数化重建，尺寸与朝向均为实验假设。实验使用固定台架的 Z 向压入和 X 向滑动，未复现 UniVTAC 的夹持旋转轨迹。
 

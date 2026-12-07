@@ -44,6 +44,9 @@ def main() -> None:
         help="Sensor raster (default), pathtrace, legacy preset or analytic lighting",
     )
     parser.add_argument("--spp", type=int, help="Path samples per pixel")
+    parser.add_argument(
+        "--texture", type=Path, help="Material image mapped to the resting gel surface"
+    )
     args = parser.parse_args()
     grasp = args.experiment == "grasp"
     if grasp and args.shape:
@@ -55,6 +58,11 @@ def main() -> None:
     study = args.shape == "univtac"
     backends = BACKENDS if args.backend == "all" else (args.backend,)
     sensors = SENSORS if args.sensor == "all" else (args.sensor,)
+    if args.renderer == "legacy" and "lab_white" in sensors:
+        if args.sensor == "lab_white":
+            parser.error("lab_white has no calibrated legacy renderer")
+        print("Skipping lab_white: no calibrated legacy renderer")
+        sensors = tuple(s for s in sensors if s != "lab_white")
     if study:
         tools = UNIVTAC
     elif args.shape == "all":
@@ -76,6 +84,8 @@ def main() -> None:
         name = f"{args.experiment}-{sensor}-{backend}-{shape}"
         dest = out / name
         options = ["--backend", backend, "--sensor", sensor, "--out", str(dest)]
+        if args.texture:
+            options += ["--texture", str(args.texture)]
         if args.renderer:
             options += ["--renderer", args.renderer]
         if args.spp is not None:

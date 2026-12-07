@@ -27,13 +27,20 @@ def main() -> None:
         help="Sensor raster (default), pathtrace, legacy preset or analytic lighting",
     )
     parser.add_argument("--spp", type=int, help="Path samples per pixel")
+    parser.add_argument(
+        "--texture", type=Path, help="Material image mapped to the resting gel surface"
+    )
     args = parser.parse_args()
     run_id = datetime.now(UTC).strftime("render-%Y%m%dT%H%M%S%fZ")
     output = args.out or Path(__file__).resolve().parents[1] / "output" / run_id
     try:
         report = json.loads((args.source / "run.json").read_text(encoding="utf-8"))
         camera = camera_for(
-            report.get("sensor", "gelsight_mini"), args.renderer, args.optics, args.spp
+            report.get("sensor", "gelsight_mini"),
+            args.renderer,
+            args.optics,
+            args.spp,
+            texture=args.texture,
         )
         rerender(args.source, output, camera, overwrite=args.overwrite)
         if args.video:
