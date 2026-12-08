@@ -32,6 +32,10 @@ class SensorSpec:
     markers: MarkerGrid
     camera: CameraSpec
     reference: str
+    bench_refine_levels: int = 0
+    bench_particle_spacing_m: float | None = None
+    bench_grid_spacing_m: float | None = None
+    model_notes: str = ""
 
     def __post_init__(self) -> None:
         """Keep the mechanical stack and both physical renderers in agreement."""
@@ -56,6 +60,26 @@ _GF225_HOUSING = HousingSpec(
 )
 
 
+# Photon product envelope and active area. G1-WS STEP vertices approximate the
+# heel, shoulder and sloping back. The internal plate and optics are provisional.
+_PHOTON_HOUSING = HousingSpec(
+    overhang_m=0.00475,
+    overhang_y_m=0.01165,
+    center_y_m=-0.00888,
+    thickness_m=0.016832,
+    tapered=True,
+    sections=(
+        (0, 1, 1),
+        (0.35, 1, 1),
+        (0.48, 0.785, 0.73),
+        (0.98, 0.785, 0.15),
+        (1, 0.71, 0.12),
+    ),
+    plate=PlateSpec(0.003, 1.49, absorption_m_inv=0.2),
+)
+
+NO_LEGACY = ("lab_white", "xense_photon")
+
 SENSORS = {
     "gelsight_mini": SensorSpec(
         "gelsight_mini",
@@ -64,6 +88,32 @@ SENSORS = {
         MINI_MARKERS,
         CameraSpec.from_json(_OPTICS / "gelsight_mini.json", plate=MINI_HOUSING.plate),
         _SOURCE + "gelsight_mini/gsmini_cfg.py",
+        bench_refine_levels=2,
+    ),
+    "xense_photon": SensorSpec(
+        "xense_photon",
+        GelSpec(
+            size_m=(0.0175, 0.0295, 0.002168),
+            young_pa=50_000.0,
+            poisson=0.45,
+            density=1000.0,
+            friction=0.6,
+            surface_grid=17,
+        ),
+        _PHOTON_HOUSING,
+        MarkerGrid(columns=19, rows=33, margin_m=0.00045),
+        CameraSpec.from_json(
+            _OPTICS / "xense_photon.json", plate=_PHOTON_HOUSING.plate
+        ),
+        "https://www.xenserobotics.com/zh/product/367/detail/9",
+        bench_refine_levels=2,
+        bench_particle_spacing_m=0.0004,
+        bench_grid_spacing_m=0.00045,
+        model_notes=(
+            "Photon nominal footprint and envelope. Flat gel thickness from UniVTAC "
+            "XenseWS, approximate G1-WS housing. Marker grid inferred from density. "
+            "Plate, camera, RGB edge emitters and material properties are provisional."
+        ),
     ),
     "xense_n1": SensorSpec(
         "xense_n1",
@@ -117,8 +167,8 @@ def camera_for(
 ) -> CameraSpec:
     """Select the sensor's own optical design, then apply explicit overrides."""
     camera = get_sensor(sensor).camera
-    if sensor == "lab_white" and renderer == "legacy":
-        raise ValueError("lab_white has no calibrated legacy renderer")
+    if sensor in NO_LEGACY and renderer == "legacy":
+        raise ValueError(f"{sensor} has no calibrated legacy renderer")
     if renderer == "legacy":
         if sensor == "xense_n1":
             camera = CameraSpec.from_json(_OPTICS / "xense_n1_legacy.json")

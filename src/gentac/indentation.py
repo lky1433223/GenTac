@@ -80,12 +80,17 @@ def run(
         raise ValueError(f"Unknown backend {backend!r}")
     if backend == "mpm" and hydroelastic_modulus_pa is not None:
         raise ValueError("Hydroelastic modulus is specific to FEM + SAP")
+    if backend == "mpm":
+        if particle_spacing_m is None:
+            particle_spacing_m = preset.bench_particle_spacing_m
+        if grid_spacing_m is None:
+            grid_spacing_m = preset.bench_grid_spacing_m
     if backend == "fem" and (
         particle_spacing_m is not None or grid_spacing_m is not None
     ):
         raise ValueError("Particle spacing and grid spacing require the MPM backend")
     if refine_levels is None:
-        refine_levels = 2 if sensor == "gelsight_mini" else 0
+        refine_levels = preset.bench_refine_levels
     x, y = offset_m
     patch = ContactPatch(
         (min(x, x + slide_m) - radius_m, y - radius_m),
@@ -255,13 +260,15 @@ def run(
             "center_m": state["housing_center_m"].tolist(),
             "bonded_face": gel.bonded_face,
             "shape": "tapered envelope" if housing.tapered else "box",
+            **({"normalized_sections": housing.sections} if housing.sections else {}),
         },
         "gel_volume_m3": gel.volume_m3,
         "marker_layout": asdict(markers),
         "preset_dimensions_and_marker_counts_reference": preset.reference
         if gel.size_m == preset.gel.size_m and markers == preset.markers
         else None,
-        "preset_assumptions": "bottom-only bonding, provisional marker layout, optics and mechanics",
+        "preset_assumptions": preset.model_notes
+        or "bottom-only bonding, provisional marker layout, optics and mechanics",
         "surface_profile": "parabolic Y crown, estimated from thickness range"
         if gel.crown_m
         else "plane",

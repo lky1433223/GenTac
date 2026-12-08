@@ -12,7 +12,7 @@ from pathlib import Path
 from gentac.bench import SHAPES
 from gentac.indentation import BACKENDS
 from gentac.indenters import PRIMITIVES, UNIVTAC
-from gentac.presets import RENDERERS, SENSORS
+from gentac.presets import NO_LEGACY, RENDERERS, SENSORS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,11 +58,13 @@ def main() -> None:
     study = args.shape == "univtac"
     backends = BACKENDS if args.backend == "all" else (args.backend,)
     sensors = SENSORS if args.sensor == "all" else (args.sensor,)
-    if args.renderer == "legacy" and "lab_white" in sensors:
-        if args.sensor == "lab_white":
-            parser.error("lab_white has no calibrated legacy renderer")
-        print("Skipping lab_white: no calibrated legacy renderer")
-        sensors = tuple(s for s in sensors if s != "lab_white")
+    if args.renderer == "legacy":
+        if args.sensor in NO_LEGACY:
+            parser.error(f"{args.sensor} has no calibrated legacy renderer")
+        for sensor in sensors:
+            if sensor in NO_LEGACY:
+                print(f"Skipping {sensor}: no calibrated legacy renderer")
+        sensors = tuple(s for s in sensors if s not in NO_LEGACY)
     if study:
         tools = UNIVTAC
     elif args.shape == "all":
@@ -95,7 +97,7 @@ def main() -> None:
                 "--shape",
                 shape,
                 "--depth-mm",
-                "0.5" if study and sensor != "gf225" else "0.3",
+                "0.5" if study and sensor not in ("gf225", "xense_photon") else "0.3",
                 "--steps",
                 "40" if study else "120",
                 "--save-every",

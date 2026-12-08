@@ -93,6 +93,24 @@ class HousingSpec:
     center_y_m: float = 0.0
     tapered: bool = False
     plate: PlateSpec | None = None
+    # Optional normalized (longitudinal position, width, depth) stations.
+    sections: tuple[tuple[float, float, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        """Reject discontinuous or invalid housing profiles."""
+        if not self.sections:
+            return
+        profile = np.asarray(self.sections)
+        if (
+            not self.tapered
+            or profile.shape != (len(self.sections), 3)
+            or not np.isfinite(profile).all()
+            or profile[0, 0] != 0
+            or profile[-1, 0] != 1
+            or np.any(np.diff(profile[:, 0]) <= 0)
+            or np.any((profile[:, 1:] <= 0) | (profile[:, 1:] > 1))
+        ):
+            raise ValueError("Invalid normalized housing sections")
 
     @property
     def plate_depth_m(self) -> float:
@@ -281,11 +299,14 @@ def make_gel_mesh(spec: GelSpec, patch: ContactPatch | None = None) -> trimesh.T
     return patch.refine(mesh) if patch else mesh
 
 
-def make_tapered_housing(size_m: tuple[float, float, float]) -> trimesh.Trimesh:
+def make_tapered_housing(
+    size_m: tuple[float, float, float],
+    profile: tuple[tuple[float, float, float], ...] = (),
+) -> trimesh.Trimesh:
     """Build a chamfered sensor envelope with a wider heel and sloping underside."""
     width, length, depth = size_m
     sections = []
-    for along, span, thickness in (
+    for along, span, thickness in profile or (
         (0, 1, 1),
         (0.26, 1, 1),
         (0.38, 0.85, 0.95),
@@ -294,7 +315,7 @@ def make_tapered_housing(size_m: tuple[float, float, float]) -> trimesh.Trimesh:
     ):
         x, y, z = width * span / 2, (along - 0.5) * length, depth / 2
         bottom = z - depth * thickness
-        bevel = 0.045 * width
+        bevel = min(0.045 * width, 0.4 * depth * thickness, 0.4 * width * span)
         sections.extend(
             (a, y, b)
             for a, b in (

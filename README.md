@@ -26,6 +26,7 @@ uv run --frozen python scripts/run_grasp.py --backend fem --sensor gelsight_mini
 | --- | --- | --- | --- |
 | [gelsight_mini](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/third_party/TacEx/source/tacex_assets/tacex_assets/sensors/gelsight_mini/gsmini_cfg.py) | 25.25 × 20.75 × 4.5 | 11 × 9 | 320 × 240 |
 | [gf225](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/third_party/TacEx/source/tacex_assets/tacex_assets/sensors/gf225/gf225_cfg.py) | 27 × 29 × 2 | 15 × 15 | 480 × 480 |
+| [xense_photon](https://www.xenserobotics.com/zh/product/367/detail/9) | 17.5 × 29.5 × 2.168 | 19 × 33 | 240 × 400 |
 | [xense_n1](https://www.xenserobotics.com/zh/product/367/detail/10) | 18 × 33 × 2–5 | 18 × 33 | 400 × 700 |
 | `lab_white` | 24 × 24 × 4 | 13 × 13 虚拟跟踪点，无印点 | 400 × 400 |
 
@@ -53,6 +54,23 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --st
 
 上述 N1 短程实验中，FEM 和 MPM 的保持阶段最低离桌高度分别为 6.23 和 5.47 mm，松开后两侧卸载。台架压入 0.5 mm 时，最大表面交叠分别约 0.106 和 0.368 mm。当前 MPM 的接触结果仍受网格尺度影响。
 
+## 千觉光子 Photon
+
+`xense_photon` 与 `xense_n1` 是两个独立预设。光子使用平面胶和背部渐薄的楔形外壳，长边沿局部 Y。以下命令分别跑台架、同一段形变的 Mitsuba 光追和双指抓取。
+
+```bash
+uv run --frozen python scripts/run_bench.py --sensor xense_photon --backend fem --shape sphere --depth-mm 0.3 --slide-mm 0.6 --release --steps 40 --save-every 8 --video --out output/photon-demo
+uv run --frozen --extra pathtrace python scripts/render_tactile.py output/photon-demo --renderer pathtrace --spp 128 --out output/photon-trace
+uv run --frozen python scripts/run_grasp.py --sensor xense_photon --backend fem --steps 260 --save-every 20 --lift-mm 25 --video
+```
+
+- [产品页](https://www.xenserobotics.com/zh/product/367/detail/9) 给出整机 52.8 × 27 × 22 mm、传感区 17.5 × 29.5 mm、柔性层 2–5 mm 和 120 点/cm²。按投影面积布置 627 个黑色标记（约 121.5 点/cm²），未取得原厂点位。
+- [千觉 WS 外形 STP](https://docs.xenserobotics.com/en/docs/latest/hardware/sensor-models/) 的 G1-WS 主体顶点包围盒约 52.8 × 27 × 22.015 mm。台架用五个截面近似背部楔形，感应区中心沿长轴偏向窄端 8.88 mm。未证实两型号内部完全相同。双指使用紧凑安装板，保留透明板质量与粘接位置。
+- 取 [UniVTAC XenseWS 配置](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/third_party/TacEx/source/tacex_assets/tacex_assets/sensors/xensews/xensews_cfg.py) 的 2.168 mm 作为均匀胶厚近似。台架外壳厚端 16.832 mm，透明 PMMA 板暂取 3 mm。材料常数未标定。
+- [独立光学配置](src/gentac/optics/xense_photon.json) 暂设 −X 红、+X 绿、−Y 蓝三条矩形侧光源。相机位于粘接面下方 23 mm，朝 +Z。三边的 1 mm 光栅采样网格分别为 27 × 3、27 × 3、15 × 3。支持 raster、pathtrace 和 analytic，无 legacy 标定。图像尺寸按长宽比选取。[DreamTac](https://huggingface.co/datasets/cloudfan/DreamTac) 提供的双指 224 × 224 图像是数据集格式，尚未用实拍校准。
+- Photon 台架 MPM 默认 `--particle-mm 0.4 --grid-mm 0.45`，两个参数可以单独覆盖。上述球压轨迹下，FEM 和细化 MPM 的最大几何交叠为 0.070 / 0.119 mm，MPM 两种间距均为 0.65 mm 时交叠为 0.444 mm。
+- 双指使用原有求解设置。抬升目标 25 mm，FEM 260 步、MPM 220 步、每 20 步采样，保持阶段最低离桌间隙为 6.10 / 6.73 mm。两组释放后均落桌、双侧卸载。
+
 ## 固定台架
 
 `scripts/run_indentation.py` 兼容旧命令，使用与 `scripts/run_bench.py` 相同的入口。默认 FEM、GelSight Mini、球形压头。基础压头为球、立方体和轴向沿 Z 的圆柱。也可用下表中的名称选择复杂压头。原生相机模式下可见支撑桌面，固定外壳直接约束到世界，桌面不参与额外碰撞。`--video` 自动打开相机并生成同步视频。
@@ -61,7 +79,7 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --st
 
 ### 台架接触区细化
 
-`--refine-levels` 控制局部细分次数。GelSight Mini 的台架默认 2 级，其余型号默认 0 级。每级将选中三角形的三条边对半分，邻接面共用边上的新顶点。范围按压头初始偏移、名义半径及 X 向滑动终点的包围框在建场景前确定。力控时只覆盖初始压头范围，压头自由移动后不会自动重划网格。双指入口保持原设置。
+`--refine-levels` 控制局部细分次数。GelSight Mini 和 Photon 的台架默认 2 级，其余型号默认 0 级。每级将选中三角形的三条边对半分，邻接面共用边上的新顶点。范围按压头初始偏移、名义半径及 X 向滑动终点的包围框在建场景前确定。力控时只覆盖初始压头范围，压头自由移动后不会自动重划网格。双指入口保持原设置。
 
 - **FEM** 在生成四面体前细化凝胶上表面，局部新增的顶点参与接触求解。远处和底面保留原始输入网格，四面体化仍可能插入额外顶点。
 - **MPM** 使用 `--particle-mm` 设置全体粒子的名义采样间距，用 `--grid-mm` 设置全局背景网格的单元边长。两者独立，Mini 缺省均为 0.65 mm。粒子更密会增加材料采样点，网格更细会改变动量交换、接触软化距离和稳定步长。`--refine-levels` 只加密 MPM 的表面读数，不能替代求解精度。建议粒子间距不大于网格边长，单独缩小网格时需检查失载和几何交叠。
@@ -99,7 +117,7 @@ uv run --frozen python scripts/run_bench.py --control force --shape cylinder --f
 - `state.npz` 中 `command_wrench` 是质心处的下发命令。`applied_wrench` 包含自重，力矩为下发力矩加上从参考点指向当前质心的向量与总外力的叉积。第 0 帧为施力前初态。两者与 `contact_wrench` 均按 Fx、Fy、Fz、Mx、My、Mz 排列。另存 `indenter_quat_wxyz` 和 `indenter_angular_velocity_rad_s`，力控没有位置目标。
 - 仅在 `quasistatic_mask` 为真时将外载荷作为准静态参考。满载保持时连续 5 个场景步的线速度、角速度、线加速度和角加速度模长须分别低于 0.0001 m/s、0.1 rad/s、0.05 m/s² 和 50 rad/s²。这些是暂定筛选阈值，独立于存档间隔和待验证的接触读数。保持段若漏报接触仍计入误差。`run.json` 的 `stage` 记录阈值、样本数、漏报数、六分量平均误差（凝胶读数减参考值）和 RMSE。无合格样本时误差为 `null`。单步末子步接触力可能有振荡，准静态筛选不能证明瞬时平衡，也不能给出局部力图真值。
 
-台架外壳固定于世界系，传感器原点为凝胶底面中心。Mini 和 GF225 的凝胶粘在亚克力板上，其余预设仍粘在外壳上。支撑结构通过粘接约束承载，不参与压头碰撞。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
+台架外壳固定于世界系，传感器原点为凝胶底面中心。Mini、GF225 和 Photon 的凝胶粘在亚克力板上，其余预设仍粘在外壳上。支撑结构通过粘接约束承载，不参与压头碰撞。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
 
 ### 方形白光传感器与实验室贴图
 
@@ -116,7 +134,7 @@ uv run --frozen python scripts/render_tactile.py output/white-demo --texture ./m
 
 ### UniVTAC 形状对照
 
-当前 `--sensor all` 包含 lab_white，双后端共 112 组。选择 legacy 时跳过没有标定的 lab_white。此前在 Mini、GF225 和 N1 上用 `slide --shape univtac` 运行的 84 组均产生载荷并在末帧卸载，81 组在横滑的 4 个内部采样点均受载。MPM 四面体在 Mini、GF225、N1 分别仅有 3、1、3 个采样点受载。最大几何交叠达到或超过目标压入量的有 15 组，均为 MPM（Mini 2、GF225 12、N1 1）。这些结果用于筛查接触问题，尚无对应实物精度验证。
+当前 `--sensor all` 包含五款传感器，14 种压头双后端共 140 组。选择 legacy 时跳过没有标定的 lab_white 和 xense_photon。此前在 Mini、GF225 和 N1 上用 `slide --shape univtac` 运行的 84 组均产生载荷并在末帧卸载，81 组在横滑的 4 个内部采样点均受载。MPM 四面体在 Mini、GF225、N1 分别仅有 3、1、3 个采样点受载。最大几何交叠达到或超过目标压入量的有 15 组，均为 MPM（Mini 2、GF225 12、N1 1）。这些结果用于筛查接触问题，尚无对应实物精度验证。
 
 形状名参考 [UniVTAC 的 14 个接触类别](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/encoder/dataloader.py#L116)。本地未提供对应的 `Bar_*.usd`，下列几何由 GenTac 参数化重建，尺寸与朝向均为实验假设。实验使用固定台架的 Z 向压入和 X 向滑动，未复现 UniVTAC 的夹持旋转轨迹。
 
@@ -134,7 +152,7 @@ uv run --frozen python scripts/run_bench.py --sensor gelsight_mini --backend fem
 uv run --frozen python examples/run_experiments.py slide --shape univtac --sensor all --review
 ```
 
-批量入口省略 `--shape` 保持原三种图元，`all` 运行全部 15 种，`univtac` 运行表中 14 种。专用对照预设为 R = 4.5 mm、40 步、隔 2 步采样。Mini 和 N1 压入 0.5 mm，GF225 压入 0.3 mm。`slide` 增加 1 mm 横移，`press` 只压入与释放。批处理检查采样峰值压缩力大于 1 µN，释放后末帧合力小于 1 µN。通过只表示产生及解除载荷。尖端、窄边或小孔可能接近网格尺度，需结合几何交叠和形变读数判断可信度。
+批量入口省略 `--shape` 保持原三种图元，`all` 运行全部 15 种，`univtac` 运行表中 14 种。专用对照预设为 R = 4.5 mm、40 步、隔 2 步采样。Mini 和 N1 压入 0.5 mm，GF225 和 Photon 压入 0.3 mm。`slide` 增加 1 mm 横移，`press` 只压入与释放。批处理检查采样峰值压缩力大于 1 µN，释放后末帧合力小于 1 µN。通过只表示产生及解除载荷。尖端、窄边或小孔可能接近网格尺度，需结合几何交叠和形变读数判断可信度。
 
 `--review` 需要两个后端，自动记录原生相机并在 `video/` 下生成带章节的 MP4、每款传感器的接触图和 `contacts.csv`。也可以用 `scripts/render_review.py <manifest.json> --shape-report` 从已有台架清单导出。接触图选择各后端自己的峰值帧，将原始点载荷的压缩分量按压头局部 XY 分到覆盖 ±1.25 R 的 36 × 36 网格，逐图平方根映射。右图为相机中央区域三倍差分。视频按同一仿真步对齐。CSV 中 `closest_loaded_radius_mm` 只统计载荷模长超过 1 µN 的点，`overlap_ge_target` 标记最大几何交叠达到目标压入量的工况，便于筛查。橙红色数字表示交叠达到目标值。`slide_samples` 统计目标 X 严格处于起止位置之间的采样帧，`loaded_slide_samples` 统计其中压缩合力超过 1 µN 的帧。两者不等提示横移中存在弱接触或失载。
 
@@ -190,7 +208,7 @@ uv run --frozen python examples/run_experiments.py grasp --backend fem --sensor 
 uv run --frozen python scripts/render_review.py output/manifest.json --out output/review
 ```
 
-台架用 `--camera --release` 录制，同一章按 FEM、MPM 排列，采样步、时间、目标轨迹及力图尺寸须一致。`mode` 选 `press` 或 `slide`，`shape` 选 `sphere`、`box` 或 `cylinder`。抓取用 `grasp`，每章指定一个后端和一个含左右指的运行目录，片尾最多汇总六组。台架每章最多 80 个采样点，抓取最多 110 个。所有读数使用传感器原点作为力矩参考点。
+台架用 `--camera --release` 录制，同一章按 FEM、MPM 排列，采样步、时间、目标轨迹及力图尺寸须一致。`mode` 选 `press` 或 `slide`，`shape` 选 `sphere`、`box` 或 `cylinder`。抓取用 `grasp`，每章指定一个后端和一个含左右指的运行目录，片尾最多汇总十组。台架每章最多 80 个采样点，抓取最多 110 个。所有读数使用传感器原点作为力矩参考点。
 
 输出为 `GenTac-review.mp4` 和记录时间及来源的 `index.json`。每个采样点至少展示一帧，部分阶段慢放，实际仿真时间见画面右上角。同一章上下两行按分量共用量程。力矩阵显示传感器 XYZ 分量（mN/格），六维力显示 N 和 N·mm。内相机差分以灰色表示无变化，显示相对首帧的三倍有符号 RGB 差值。
 
@@ -304,16 +322,26 @@ uv run --frozen --extra pathtrace python scripts/render_tactile.py output/gf225-
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [GelSight Mini](src/gentac/optics/gelsight_mini.json) | 3 个矩形 | −4 mm | 1.49 / 1.41 | 0.45 | 2.8 |
 | [GF225](src/gentac/optics/gf225.json) | 3 个等效荧光面 | −3 mm | 1.49 / 1.42 | 0.52 | 3.5 |
+| [千觉光子](src/gentac/optics/xense_photon.json) | 3 个矩形 | −3 mm | 1.49 / 1.41 | 0.45 | 3.0 |
 | [千觉夸克 N1](src/gentac/optics/xense_n1.json) | 6 | −7 mm | 1.40 | 0.48 | 2.6 |
 
 在台架、Franka、批量实验和离线重渲染中可使用以下选项。光学选项与 FEM / MPM 独立，`--renderer legacy` 和 MPM 的 Legacy 接触耦合器是两件事。
 
-- `--renderer raster` 从变形接触面向相机投影，按 Snell 定律穿过平面界面。光栅化后在选中三角形内重新计算折射射线交点、平滑法线及材料坐标。Mini 和 GF225 对每块矩形灯做 3 × 2 点积分，计算板到凝胶的折射和立体角变化，自遮挡用直线近似。其余型号使用点源近似。统一计算余弦发射、距离平方反比、入射余弦、网格自遮挡、Beer 消光及 Fresnel 透射。只计算直达光。曲面折射投影的三角形边界以直线近似。
-- `--renderer pathtrace --spp 64` 使用可选 Mitsuba 3 的 CPU scalar_rgb 和 volpath。真实几何为变形网格，Mini 和 GF225 使用板侧矩形面光源、有限尺寸板和随形变更新的硅胶侧壁，其他型号使用有限圆盘，照明包含介质内各向同性散射、吸收、介电界面折射与多次反射。默认每像素 8 条路径、最大深度 8、固定随机种子，低采样率会产生噪声和亮点。通过 `uv run --frozen --extra pathtrace` 启用，缺少依赖时显式报错。
+- `--renderer raster` 从变形接触面向相机投影，按 Snell 定律穿过平面界面。光栅化后在选中三角形内重新计算折射射线交点、平滑法线及材料坐标。Mini、GF225 和 Photon 按矩形发光面的实际尺寸做等面积中点积分，计算板到凝胶的折射和立体角变化，自遮挡用直线近似。其余型号使用点源近似。统一计算余弦发射、距离平方反比、入射余弦、网格自遮挡、Beer 消光及 Fresnel 透射。只计算直达光。曲面折射投影的三角形边界以直线近似。
+- `--renderer pathtrace --spp 64` 使用可选 Mitsuba 3 的 CPU scalar_rgb 和 volpath。真实几何为变形网格，Mini、GF225 和 Photon 使用板侧矩形面光源、有限尺寸板和随形变更新的硅胶侧壁，其他型号使用有限圆盘，照明包含介质内各向同性散射、吸收、介电界面折射与多次反射。默认每像素 8 条路径、最大深度 8、固定随机种子，低采样率会产生噪声和亮点。通过 `uv run --frozen --extra pathtrace` 启用，缺少依赖时显式报错。
 - `--renderer legacy` 恢复上版预设。Mini 使用 Taxim 背景与多项式，GF225 使用 ViTai 背景与四层网络，N1 使用 [旧版拟合灯光](src/gentac/optics/xense_n1_legacy.json)。参见[光学资产来源](src/gentac/calibration/README.md)。
 - `--renderer analytic` 使用旧版方向光和 Blinn–Phong，可通过 `examples/near_field_leds.json` 改用旧版近场灯。旧配置中的方向光、环境光和 Phong 参数会选中这条路径。
 
-同一个传感器的两种物理渲染器使用该型号自己的参数。Mini 和 GF225 的 `edge_lights` 按板边、宽、高与相对强度定义。其余两款仍使用单一均匀介质，省略侧壁，LED 位于介质中。各型号均省略真实多层涂层和完整镜头组。非矩形 LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
+同一个传感器的两种物理渲染器使用该型号自己的参数。Mini、GF225 和 Photon 的 `edge_lights` 按板边、宽、高与相对强度定义。其余两款仍使用单一均匀介质，省略侧壁，LED 位于介质中。各型号均省略真实多层涂层和完整镜头组。非矩形 LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
+
+### Raster 面光源采样
+
+Mini、GF225 和 Photon 默认沿发光面的宽、高分别按 1 mm 间距向上取整，每格取中心点，整块发光面的功率均分到所有采样点。Mini 三边为 21 × 3、17 × 3、21 × 3，GF225 为 29 × 3、29 × 3、27 × 3。每边的实际点数保存在 `run.json` 的 `tactile_camera.edge_grids_wh`。采样越密耗时越长。Mitsuba 仍使用连续矩形发光面，采样由 `--spp` 控制。
+
+用 `--optics` 传入包含以下任一设置的 JSON 文件，适用于台架、双指与离线重渲染。
+
+- `{"edge_sample_pitch_m":0.002}` 将最大间距调到 2 mm，适合快速预览。
+- `{"edge_samples_wh":[15,2]}` 将每块发光面固定为宽 15 列、高 2 行。固定点数优先于间距，设为 `null` 可恢复自动计算。用 `[3,2]` 复现原版。
 
 ### 更换光照或重新生成视频
 
@@ -340,7 +368,7 @@ Mini 标定包 24 帧、假设球半径 2.35 mm、0.0295 mm/px 的检查结果�
 
 | 模式 | RGB MAE | 增量 MAE | 增量相关系数 |
 | --- | ---: | ---: | ---: |
-| 分层 raster | 70.03 | 21.25 | 0.685 |
+| 分层 raster（原 3 × 2 采样） | 70.03 | 21.25 | 0.685 |
 | 分层 pathtrace，8 spp | 52.18 | 36.24 | 0.297 |
 | 旧单层 raster | 57.27 | 24.50 | 0.558 |
 | 旧单层 pathtrace，8 spp | 55.03 | 28.14 | 0.299 |

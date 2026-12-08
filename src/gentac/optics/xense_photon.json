@@ -1,0 +1,12 @@
+{
+  "profile": "raster", "width_px": 240, "height_px": 400, "standoff_m": 0.023,
+  "marker_diameter_m": 0.00025, "marker_reflectance": 0.10, "blur_sigma_px": 0.65,
+  "ior": 1.41, "absorption_m_inv": 4, "scattering_m_inv": 2,
+  "diffuse_rgb": [0.74, 0.74, 0.74], "roughness": 0.45, "gloss": 0.04,
+  "exposure": 3.0, "gamma": 2.2, "edge_sample_pitch_m": 0.001,
+  "edge_lights": [
+    {"edge":"-x", "width_m":0.027, "height_m":0.0025, "rgb":[1.0,0.04,0.04]},
+    {"edge":"+x", "width_m":0.027, "height_m":0.0025, "rgb":[0.04,1.0,0.04]},
+    {"edge":"-y", "width_m":0.015, "height_m":0.0025, "rgb":[0.04,0.04,1.1]}
+  ]
+}

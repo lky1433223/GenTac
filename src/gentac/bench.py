@@ -164,13 +164,14 @@ def add_housing(
     directory: Path,
     *,
     tapered: bool,
+    sections: tuple[tuple[float, float, float], ...] = (),
 ) -> Any:
     """Create the stationary backing link for the adhesive constraints."""
     import genesis as gs
 
     if tapered:
         path = directory / "housing.obj"
-        make_tapered_housing(size).export(path)
+        make_tapered_housing(size, sections).export(path)
         morph = gs.morphs.Mesh(
             file=str(path),
             pos=center,
@@ -205,7 +206,14 @@ def add_backing(
     center = (0.0, housing.center_y_m, -housing.plate_depth_m - size[2] / 2)
     if capture_camera:
         add_table(scene, size, center)
-    body = add_housing(scene, size, center, directory, tapered=housing.tapered)
+    body = add_housing(
+        scene,
+        size,
+        center,
+        directory,
+        tapered=housing.tapered,
+        sections=housing.sections,
+    )
     if housing.plate:
         plate = housing.plate
         body = scene.add_entity(

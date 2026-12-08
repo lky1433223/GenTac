@@ -24,6 +24,7 @@ SENSORS = {
     "gelsight_mini": "GelSight Mini",
     "gf225": "GF225",
     "xense_n1": "千觉  夸克 N1",
+    "xense_photon": "千觉  光子 Photon",
 }
 BACKENDS = {"genesis-fem-sap": "FEM  /  SAP", "genesis-mpm-legacy": "MPM  /  Legacy"}
 
@@ -140,8 +141,8 @@ def read_manifest(path: Path) -> list[Chapter]:
         raise ValueError("Empty review manifest")
     if any(c.optics for c in chapters) and not all(c.optics for c in chapters):
         raise ValueError("Keep optical comparisons in a separate manifest")
-    if sum(c.mode == "grasp" for c in chapters) > 6:
-        raise ValueError("The summary supports up to six grasp recordings")
+    if sum(c.mode == "grasp" for c in chapters) > 2 * len(SENSORS):
+        raise ValueError("Too many grasp recordings for the summary")
     return chapters
 
 
@@ -285,6 +286,8 @@ def _streams(chapter):
                 "spp",
                 "max_depth",
                 "seed",
+                "edge_sample_pitch_m",
+                "edge_samples_wh",
                 "aperture_radius_m",
                 "focus_distance_m",
             }
@@ -751,7 +754,7 @@ def _cover(chapters):
     for j, (key, (start, c)) in enumerate(groups.items()):
         x = 94 + j * stride
         d.rounded_rectangle((x, 461, x + width, 1116), radius=27, fill=PANEL)
-        _label(d, x + 34, 532, SENSORS[key], 36 if len(groups) > 3 else 43, TEXT, True)
+        _label(d, x + 34, 532, SENSORS[key], min(43, width // 15), TEXT, True)
         _label(d, x + width - 39, 532, _stamp(start), 40, MINT, True, "rm", True)
         folder = c.paths[0] if c.mode != "grasp" else c.paths[0] / "left"
         data = _load(folder, ("tactile_rgb", "contact_wrench", "marker_id"))
@@ -763,7 +766,7 @@ def _cover(chapters):
             x + width // 2,
             1047,
             f"{rgb.shape[1]} × {rgb.shape[0]} px      /      {len(data['marker_id'])} 个跟踪点",
-            32,
+            min(32, width // 17),
             SOFT,
             False,
             "mm",
@@ -809,11 +812,14 @@ def _summary(chapters):
         strict=True,
     ):
         _label(d, x, 463, label, 32, DIM, True)
-    for i, c in enumerate(c for c in chapters if c.mode == "grasp"):
+    grasps = [c for c in chapters if c.mode == "grasp"]
+    stride = min(110, 675 // max(1, len(grasps)))
+    for i, c in enumerate(grasps):
         r = _report(c.paths[0])
-        y = 568 + i * 110
+        y = 568 + i * stride
+        half = stride // 2 - 7
         d.rounded_rectangle(
-            (100, y - 48, 2460, y + 48),
+            (100, y - half, 2460, y + half),
             radius=12,
             fill=PANEL if i % 2 == 0 else "#142538",
         )

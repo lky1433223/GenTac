@@ -679,6 +679,11 @@ def run(
                 "gel_volume_m3": preset.gel.volume_m3,
                 "sensor": sensor,
                 "preset_reference": preset.reference,
+                **(
+                    {"preset_assumptions": preset.model_notes}
+                    if preset.model_notes
+                    else {}
+                ),
                 "plate": preset.housing.plate.metadata(preset.gel)
                 if preset.housing.plate
                 else None,
