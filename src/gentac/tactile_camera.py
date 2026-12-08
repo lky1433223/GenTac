@@ -10,12 +10,14 @@ from numbers import Integral, Real
 from pathlib import Path
 
 import numpy as np
+import yaml
 from numpy.typing import NDArray
 from PIL import Image
 
 from .imager import distort, inverse_grid, readout, resample
 from .markers import contact_face_mask
 from .photometry import PROFILES, REVISION, background, optical_delta
+from .progress import progress
 from .raster import rasterize
 from .refraction import project, rays
 from .sensor import PlateSpec
@@ -343,7 +345,15 @@ class CameraSpec:
     ) -> "CameraSpec":
         """Read settings from JSON and resolve any texture relative to the config."""
         path = Path(path)
-        settings = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        try:
+            settings = (
+                yaml.safe_load(text)
+                if path.suffix.lower() in (".yaml", ".yml")
+                else json.loads(text)
+            )
+        except yaml.YAMLError as exc:
+            raise ValueError(f"Invalid optics file {path}: {exc}") from exc
         try:
             if not isinstance(settings, dict):
                 raise TypeError("Expected a JSON object")
@@ -656,7 +666,13 @@ def prepare_tactile(
         rgb_frames, depth_frames, normals_frames = [], [], []
         shading_frames = []
         overlap_frames = []
-        for index_frame, frame in enumerate(surface[:, vertices], start=first_frame):
+        frames = surface[:, vertices]
+        sequence = (
+            progress(frames, total=len(frames), desc=f"Optics · {camera.profile}")
+            if len(frames) > 1
+            else frames
+        )
+        for index_frame, frame in enumerate(sequence, start=first_frame):
             z = frame[:, 2] - camera_z
             if np.any(z <= 0):
                 raise ValueError("The contact surface crosses the tactile camera plane")

@@ -1,0 +1,8 @@
+control: force
+sequence:
+  - {action: wrench, force_n: [0, 0, -0.05], duration_s: 0.06}
+  - {action: hold, duration_s: 0.04}
+  - {action: wrench, force_n: [0, 0, -0.05], torque_nm: [0, 0, 0.000002], duration_s: 0.04}
+  - {action: hold, duration_s: 0.10}
+  - {action: unload, duration_s: 0.06}
+  - {action: hold, duration_s: 0.02}

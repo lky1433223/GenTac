@@ -27,11 +27,13 @@ from .bench import (
     STEP_S,
     BenchScene,
     add_backing,
+    build_scene,
     contact_height,
     stage_morph,
     validate_bench,
 )
 from .force_control import ForceControl
+from .motion import Motion
 from .sensor import MINI_HOUSING, ContactPatch, GelSpec, HousingSpec, make_gel_mesh
 
 BOND_STIFFNESS_N_M = 5_000.0
@@ -77,6 +79,8 @@ def mpm_substeps(
     spec: GelSpec,
     particle_spacing_m: float | None = None,
     grid_spacing_m: float | None = None,
+    *,
+    dt_s: float = STEP_S,
 ) -> int:
     """Choose explicit substeps from the grid spacing and elastic wave speed."""
     e, nu = spec.young_pa, spec.poisson
@@ -86,7 +90,7 @@ def mpm_substeps(
     particle, grid = _spacing(spec, particle_spacing_m, grid_spacing_m)
     # Respect Genesis' 0.02 * dx guidance even with a finer background grid.
     stable_dt = min(0.02 * min(particle, grid), 0.28 * grid / wave_speed)
-    return max(1, int(np.ceil(STEP_S / stable_dt)))
+    return max(1, int(np.ceil(dt_s / stable_dt)))
 
 
 def _model(spec: GelSpec) -> str:
@@ -375,9 +379,21 @@ def simulate(
     particle_spacing_m: float | None = None,
     grid_spacing_m: float | None = None,
     patch: ContactPatch | None = None,
+    motion: Motion | None = None,
+    dt_s: float = STEP_S,
+    clearance_m: float | None = None,
 ) -> dict[str, NDArray | dict]:
     """Return deformation and Legacy contact loads for the fixed indentation bench."""
-    validate_bench(spec, depth_m, steps, save_every, radius_m, slide_m, offset_m, shape)
+    validate_bench(
+        spec,
+        depth_m,
+        max(2, steps) if motion is not None else steps,
+        save_every,
+        radius_m,
+        slide_m,
+        offset_m,
+        shape,
+    )
     with open_bench(
         spec,
         radius_m=radius_m,
@@ -387,7 +403,11 @@ def simulate(
         release=release,
         shape=shape,
         patch=patch,
-        free=control is not None,
+        free=motion.mode == "force" if motion is not None else control is not None,
+        xyz=motion is not None and motion.mode == "position",
+        yaw=motion is not None and motion.mode == "position",
+        dt_s=dt_s,
+        clearance_m=clearance_m,
         particle_spacing_m=particle_spacing_m,
         grid_spacing_m=grid_spacing_m,
     ) as live:
@@ -398,6 +418,8 @@ def simulate(
             slide_m=slide_m,
             release=release,
             control=control,
+            motion=motion,
+            dt_s=dt_s,
         )
 
 
@@ -416,17 +438,18 @@ def open_bench(
     patch: ContactPatch | None = None,
     xyz: bool = False,
     free: bool = False,
+    yaw: bool = False,
+    dt_s: float = STEP_S,
+    clearance_m: float | None = None,
 ) -> Iterator[BenchScene]:
     """Build the fixed bench and release Genesis resources on exit."""
     width, length, height = spec.size_m
     x0, y0 = offset_m
-    start_z = (
-        contact_height(spec, shape, y0, radius_m)
-        + radius_m
-        + (RELEASE_GAP_M if release and not free else GAP_M)
-    )
+    if clearance_m is None:
+        clearance_m = RELEASE_GAP_M if release and not free else GAP_M
+    start_z = contact_height(spec, shape, y0, radius_m) + radius_m + clearance_m
     particle, grid = _spacing(spec, particle_spacing_m, grid_spacing_m)
-    substeps = mpm_substeps(spec, particle, grid)
+    substeps = mpm_substeps(spec, particle, grid, dt_s=dt_s)
     padding = 7 * max(particle, grid)
     if not gs._initialized:
         gs.init(backend=gs.cpu, precision="64", logging_level="warning")
@@ -440,7 +463,7 @@ def open_bench(
             if capture_camera
             else None,
             sim_options=gs.options.SimOptions(
-                dt=STEP_S, substeps=substeps, gravity=(0, 0, 0)
+                dt=dt_s, substeps=substeps, gravity=(0, 0, 0)
             ),
             mpm_options=mpm_options(
                 spec,
@@ -470,6 +493,7 @@ def open_bench(
                     (x0, y0, start_z),
                     free=free,
                     xyz=xyz,
+                    yaw=yaw,
                 ),
                 material=gs.materials.Rigid(
                     coup_friction=spec.friction, coup_softness=softness
@@ -490,7 +514,7 @@ def open_bench(
                     far=8 * span,
                     GUI=False,
                 )
-            scene.build()
+            build_scene(scene, capture_camera=capture_camera)
             link = stage.get_link("indenter")
             recorder.track_link(link)
             surface = bind_gel(gel, spec, backing.base_link, fixed=True, patch=patch)
@@ -502,13 +526,14 @@ def open_bench(
                 sample_positions=lambda: surface.positions(gel),
                 sample_contacts=recorder.sample_contacts,
                 start=(x0, y0, start_z),
+                sample_backend_positions=lambda: _particles(gel).copy(),
                 metadata={
                     "surface_faces": surface.faces,
                     "housing_size_m": np.asarray(housing_size),
                     "housing_center_m": np.asarray(housing_center),
                     "backend_info": {
                         "source": "Genesis Legacy MPM grid-node momentum change on the final substep",
-                        "substep_s": STEP_S / substeps,
+                        "substep_s": dt_s / substeps,
                         "substeps": substeps,
                         "material_model": _model(spec),
                         "particle_spacing_m": particle,

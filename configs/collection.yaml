@@ -1,0 +1,3 @@
+object: {shape: sphere, radius_mm: 4.5}
+simulation: {sample_hz: 250}
+recording: {level: full}

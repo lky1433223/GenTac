@@ -11,18 +11,24 @@ from PIL import Image
 from scipy.spatial.transform import Rotation
 
 from .bench import (
+    GAP_M,
     STAGE_KP,
     STAGE_KV,
     STAGE_LINK_MASS_KG,
     STAGE_MAX_FORCE_N,
+    STAGE_MAX_TORQUE_NM,
+    STAGE_YAW_KP,
+    STAGE_YAW_KV,
     STEP_S,
     contact_height,
     surface_overlap,
+    validate_bench,
 )
 from .contact import contact_metadata, contact_series, surface_force_map
-from .force_control import ForceControl, summarize_loads
+from .force_control import HOLD, ForceControl, summarize_loads
 from .indenters import PRIMITIVES, tool_mesh
 from .markers import bind_markers, bind_surface_markers, contact_face_mask
+from .motion import compile_motion
 from .presets import get_sensor
 from .sensor import ContactPatch, GelSpec, HousingSpec, MarkerGrid
 from .tactile_camera import CameraSpec, render_tactile
@@ -37,7 +43,7 @@ def run(
     *,
     depth_m: float | None = None,
     control: ForceControl | None = None,
-    steps: int,
+    steps: int | None = None,
     save_every: int,
     backend: str = "fem",
     sensor: str = "gelsight_mini",
@@ -58,9 +64,25 @@ def run(
     reference_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
     offset_m: tuple[float, float] = (0.0, 0.0),
     release: bool = False,
+    motion: list[dict] | None = None,
+    control_mode: str = "position",
+    dt_s: float = STEP_S,
+    clearance_m: float | None = None,
 ) -> dict:
     """Simulate a fixed, world-aligned sensor and save its surface and marker trajectories."""
-    if control is None and depth_m is None:
+    if not np.isfinite(dt_s) or dt_s <= 0:
+        raise ValueError("dt_s must be positive and finite")
+    if clearance_m is not None and (not np.isfinite(clearance_m) or clearance_m < 0):
+        raise ValueError("clearance_m must be nonnegative and finite")
+    if motion is None and steps is None:
+        raise ValueError("Legacy trajectories require a step count")
+    if motion is not None and (
+        control is not None or depth_m is not None or slide_m or release
+    ):
+        raise ValueError(
+            "Motion actions cannot be combined with legacy trajectory options"
+        )
+    if motion is None and control is None and depth_m is None:
         depth_m = 0.0005
     if control is not None and (depth_m is not None or slide_m):
         raise ValueError("Force control does not accept depth or slide targets")
@@ -92,9 +114,46 @@ def run(
     if refine_levels is None:
         refine_levels = preset.bench_refine_levels
     x, y = offset_m
+    compiled = None
+    path = np.asarray([(x, y), (x + slide_m, y)])
+    patch_lower = path.min(axis=0) - radius_m
+    patch_upper = path.max(axis=0) + radius_m
+    if motion is not None:
+        validate_bench(gel, None, 2, save_every, radius_m, 0.0, offset_m, shape)
+        clearance_m = GAP_M if clearance_m is None else clearance_m
+        initial_contact_z = contact_height(gel, shape, y, radius_m)
+
+        def relative_contact_z(dy: float, yaw: float) -> float:
+            return (
+                contact_height(gel, shape, y + dy, radius_m, yaw=yaw)
+                - initial_contact_z
+            )
+
+        compiled = compile_motion(
+            motion,
+            control_mode,
+            dt_s,
+            contact_z=relative_contact_z,
+            gap_m=clearance_m,
+            max_depth_m=min(float(gel.height_at(y)), radius_m),
+        )
+        steps = compiled.steps
+        if control_mode == "position":
+            path = compiled.targets[:, :2] + (x, y)
+            patch_lower, patch_upper = _swept_footprint(
+                path, compiled.targets[:, 3], shape, radius_m
+            )
+            half_size = np.asarray(gel.size_m[:2]) / 2
+            if np.any(patch_lower < -half_size) or np.any(patch_upper > half_size):
+                raise ValueError("The tool footprint must stay within the gel")
+            minimum_bottom = (
+                initial_contact_z + clearance_m + compiled.targets[:, 2].min()
+            )
+            if minimum_bottom <= 0:
+                raise ValueError("The tool cannot pass through the gel's bonded face")
     patch = ContactPatch(
-        (min(x, x + slide_m) - radius_m, y - radius_m),
-        (max(x, x + slide_m) + radius_m, y + radius_m),
+        tuple(patch_lower),
+        tuple(patch_upper),
         refine_levels,
     )
     if output.exists() and not overwrite:
@@ -112,7 +171,7 @@ def run(
         raise ValueError("Wrench reference must be a finite 3D point")
     # Load Genesis after argument checks, so CLI help works without initializing the solver.
     if backend == "fem":
-        from .sap import SAP_ITERATIONS, SUBSTEPS, simulate
+        from .sap import SAP_ITERATIONS, simulate
 
         if hydroelastic_modulus_pa is None:
             hydroelastic_modulus_pa = DEFAULT_HYDROELASTIC_MODULUS_PA
@@ -124,6 +183,9 @@ def run(
         gel,
         depth_m=depth_m,
         control=control,
+        motion=compiled,
+        dt_s=dt_s,
+        clearance_m=clearance_m,
         steps=steps,
         save_every=save_every,
         radius_m=radius_m,
@@ -159,7 +221,7 @@ def run(
         )
         info = {
             "source": "Genesis 1.4.6 rigid-FEM SAP gamma on gel / last substep duration",
-            "substep_s": STEP_S / SUBSTEPS,
+            "substep_s": state["substep_s"],
             "sap_iterations": SAP_ITERATIONS,
             "tetrahedra": len(state["tets"]),
             "volume_vertices": len(rest),
@@ -181,7 +243,7 @@ def run(
         raise RuntimeError("Solver returned non-finite positions")
     top_faces = surface_faces[contact_face_mask(surface_rest, surface_faces)]
     contact_face = np.unique(top_faces)
-    if control is not None and shape != "sphere":
+    if "indenter_quat_wxyz" in state and shape != "sphere":
         # Evaluate the existing lower-envelope diagnostic along the actual tool axis.
         rotation = Rotation.from_quat(
             state["indenter_quat_wxyz"][:, [1, 2, 3, 0]]
@@ -199,7 +261,7 @@ def run(
         np.max(surface_rest[None, contact_face, 2] - surface_xyz[:, contact_face, 2])
     )
     peak_marker_xy = float(np.max(np.linalg.norm(marker_disp[..., :2], axis=-1)))
-    if max_down <= 1e-7:
+    if motion is None and max_down <= 1e-7:
         raise RuntimeError("The contact face did not measurably deform")
 
     # A finite reconstruction can still fold over in XY or retain deformation
@@ -277,7 +339,7 @@ def run(
         ),
         "requested_depth_m": depth_m,
         "steps": steps,
-        "step_s": STEP_S,
+        "step_s": dt_s,
         "save_every": save_every,
         "requested_slide_m": slide_m,
         "offset_m": offset_m,
@@ -335,7 +397,71 @@ def run(
         **loads,
         **({"camera_rgb": state["camera_rgb"]} if capture_camera else {}),
     )
-    if control is not None:
+    if compiled is not None:
+        arrays.update(
+            action_index=state["action_index"],
+            action_name=state["action_name"],
+            action_phase=state["action_phase"],
+            backend_xyz_m=state["backend_xyz_m"],
+            indenter_quat_wxyz=state["indenter_quat_wxyz"],
+            indenter_angular_velocity_rad_s=state["indenter_angular_velocity_rad_s"],
+        )
+        if backend == "fem":
+            arrays["backend_tets"] = state["tets"]
+        report["stage"]["control"] = compiled.mode
+        report["motion"] = motion
+        report["release"] = bool(np.any(compiled.action_name == "release"))
+        report["action_end_steps"] = compiled.boundaries.tolist()
+        report["actual_final_slide_xy_m"] = (centers[-1, :2] - centers[0, :2]).tolist()
+        if compiled.mode == "position":
+            press_depths = [
+                float(action["depth_mm"]) * 1e-3
+                for action in motion
+                if action.get("action", action.get("type")) == "press"
+            ]
+            report["requested_depth_m"] = max(press_depths, default=None)
+            report["requested_slide_m"] = float(compiled.targets[-1, 0])
+            report["requested_slide_xy_m"] = compiled.targets[-1, :2].tolist()
+            w, _, _, z = state["indenter_quat_wxyz"][-1]
+            yaw = 2 * np.arctan2(z, w)
+            report["actual_final_depth_m"] = float(
+                contact_height(gel, shape, centers[-1, 1], radius, yaw=yaw)
+                + radius
+                - centers[-1, 2]
+            )
+            arrays["indenter_target_center_m"] = state["indenter_target_center"]
+            arrays["indenter_target_quat_wxyz"] = state["indenter_target_quat_wxyz"]
+            report["stage"].update(
+                yaw_kp_nm_rad=STAGE_YAW_KP,
+                yaw_kv_nm_s_rad=STAGE_YAW_KV,
+                max_yaw_torque_nm=STAGE_MAX_TORQUE_NM,
+                yaw_rotor_inertia_kg_m2=0.0,
+            )
+        else:
+            report["requested_slide_m"] = None
+            arrays["command_wrench"] = state["command_wrench"]
+            applied = state["command_wrench"].copy()
+            applied[:, 3:] += np.cross(centers - reference_m, applied[:, :3])
+            mask = state["quiet_hold"]
+            arrays.update(applied_wrench=applied, quasistatic_mask=mask)
+            residual = loads["contact_wrench"][mask] - applied[mask]
+            report["stage"] = {
+                "control": "force",
+                "tool_mass_kg": float(state["tool_mass_kg"]),
+                "gravity_m_s2": 0.0,
+                "application": "sensor axes at free tool datum (COM)",
+                "reference": "applied_wrench about wrench_reference_m",
+                "criteria": asdict(HOLD),
+                "hold_samples": int(mask.sum()),
+                "missing_contact_samples": int((mask & (np.diff(offsets) == 0)).sum()),
+                "mean_error": residual.mean(axis=0).tolist() if mask.any() else None,
+                "rmse": np.sqrt(np.mean(residual**2, axis=0)).tolist()
+                if mask.any()
+                else None,
+            }
+        if shape != "sphere":
+            report["overlap_axis"] = "tool local Z (lower envelope only)"
+    elif control is not None:
         extra, report["stage"] = summarize_loads(
             control, state, reference_m, loads["contact_wrench"]
         )
@@ -349,6 +475,24 @@ def run(
         report["stage"]["control"] = "position"
         arrays["indenter_target_center_m"] = state["indenter_target_center"]
     return _save_run(output, arrays, report, tactile_camera, overwrite)
+
+
+def _swept_footprint(
+    path: np.ndarray, yaw: np.ndarray, shape: str, radius: float
+) -> tuple[np.ndarray, np.ndarray]:
+    if shape in ("sphere", "cylinder"):
+        return path.min(axis=0) - radius, path.max(axis=0) + radius
+    if shape == "box":
+        span = radius * (np.abs(np.cos(yaw)) + np.abs(np.sin(yaw)))
+        return (path - span[:, None]).min(axis=0), (path + span[:, None]).max(axis=0)
+    footprint = np.unique(tool_mesh(shape, radius).vertices[:, :2], axis=0)
+    lower, upper = np.full(2, np.inf), np.full(2, -np.inf)
+    for center, angle in zip(path, yaw, strict=True):
+        cosine, sine = np.cos(angle), np.sin(angle)
+        vertices = center + footprint @ [[cosine, sine], [-sine, cosine]]
+        np.minimum(lower, vertices.min(axis=0), out=lower)
+        np.maximum(upper, vertices.max(axis=0), out=upper)
+    return lower, upper
 
 
 def rerender(
@@ -438,7 +582,11 @@ def _save_run(
         if "tactile_rgb" in arrays:
             rgb = arrays["tactile_rgb"]
             indices = [0, len(rgb) - 1]
-            if report.get("release"):
+            if "motion" in report or "sensor_world_xyz_m" in arrays:
+                loaded = int(np.argmin(arrays["contact_wrench"][:, 2]))
+                if 0 < loaded < len(rgb) - 1:
+                    indices.insert(1, loaded)
+            elif report.get("release"):
                 # The final frame has no contact. Include the loaded frame just
                 # before withdrawal so the preview also shows shear.
                 loaded = (
@@ -449,10 +597,6 @@ def _save_run(
                 )
                 if loaded > 0:
                     indices.insert(1, int(loaded))
-            elif "sensor_world_xyz_m" in arrays:
-                loaded = int(np.argmin(arrays["contact_wrench"][:, 2]))
-                if 0 < loaded < len(rgb) - 1:
-                    indices.insert(1, loaded)
             report["tactile_camera"]["preview_frames"] = indices
             Image.fromarray(np.concatenate(rgb[indices], axis=1)).save(
                 staging / "tactile-preview.png"

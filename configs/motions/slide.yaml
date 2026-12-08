@@ -1,0 +1,9 @@
+control: position
+initial: {clearance_mm: 1}
+sequence:
+  - {action: press, depth_mm: 0.5, duration_s: 0.076}
+  - {action: hold, duration_s: 0.016}
+  - {action: slide, dx_mm: 1, dy_mm: 0, duration_s: 0.050}
+  - {action: hold, duration_s: 0.026}
+  - {action: release, duration_s: 0.048}
+  - {action: hold, duration_s: 0.024}

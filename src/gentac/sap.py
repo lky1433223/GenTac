@@ -15,18 +15,20 @@ from .bench import (
     STEP_S,
     BenchScene,
     add_backing,
+    build_scene,
     contact_height,
     stage_morph,
     validate_bench,
 )
 from .force_control import ForceControl
+from .motion import Motion
 from .sensor import MINI_HOUSING, ContactPatch, GelSpec, HousingSpec, make_gel_mesh
 
 SUBSTEPS = 2
 SAP_ITERATIONS = 12
 
 
-def _sample_contacts(scene: gs.Scene) -> tuple[NDArray, NDArray]:
+def _sample_contacts(scene: gs.Scene, substep_s: float) -> tuple[NDArray, NDArray]:
     """Read the last substep's rigid–FEM contact centroids and forces on the gel."""
     # Genesis 1.4.6 RigidFemTriTetContactHandler.add_Jt_x applies +basis @ gamma
     # to FEM and its negative to the rigid body. Only the tool collides here.
@@ -45,7 +47,7 @@ def _sample_contacts(scene: gs.Scene) -> tuple[NDArray, NDArray]:
         axis=2,
     )
     impulse = np.einsum("nij,nj->ni", basis, pairs.sap_info.gamma.to_numpy()[:count])
-    return pairs.contact_pos.to_numpy()[:count].copy(), impulse / (STEP_S / SUBSTEPS)
+    return pairs.contact_pos.to_numpy()[:count].copy(), impulse / substep_s
 
 
 def simulate(
@@ -64,13 +66,25 @@ def simulate(
     release: bool = False,
     shape: str = "sphere",
     patch: ContactPatch | None = None,
+    motion: Motion | None = None,
+    dt_s: float = STEP_S,
+    clearance_m: float | None = None,
 ) -> dict[str, NDArray]:
     """Return a tool-press trajectory in the fixed sensor frame.
 
     The stationary mount places the sensor frame at the world origin and
     anchors the gel's bonded face.
     """
-    validate_bench(spec, depth_m, steps, save_every, radius_m, slide_m, offset_m, shape)
+    validate_bench(
+        spec,
+        depth_m,
+        max(2, steps) if motion is not None else steps,
+        save_every,
+        radius_m,
+        slide_m,
+        offset_m,
+        shape,
+    )
     with open_bench(
         spec,
         radius_m=radius_m,
@@ -80,7 +94,11 @@ def simulate(
         release=release,
         shape=shape,
         patch=patch,
-        free=control is not None,
+        free=motion.mode == "force" if motion is not None else control is not None,
+        xyz=motion is not None and motion.mode == "position",
+        yaw=motion is not None and motion.mode == "position",
+        dt_s=dt_s,
+        clearance_m=clearance_m,
         hydroelastic_modulus_pa=hydroelastic_modulus_pa,
     ) as live:
         return live.run(
@@ -90,6 +108,8 @@ def simulate(
             slide_m=slide_m,
             release=release,
             control=control,
+            motion=motion,
+            dt_s=dt_s,
         )
 
 
@@ -107,13 +127,19 @@ def open_bench(
     patch: ContactPatch | None = None,
     xyz: bool = False,
     free: bool = False,
+    yaw: bool = False,
+    dt_s: float = STEP_S,
+    clearance_m: float | None = None,
 ) -> Iterator[BenchScene]:
     """Build the fixed bench and release Genesis resources on exit."""
     height = spec.size_m[2]
     x0, y0 = offset_m
+    if clearance_m is None:
+        clearance_m = RELEASE_GAP_M if release and not free else GAP_M
     if not np.isfinite(hydroelastic_modulus_pa) or hydroelastic_modulus_pa <= 0:
         raise ValueError("Hydroelastic modulus must be positive")
 
+    substeps = max(SUBSTEPS, int(np.ceil(dt_s / (STEP_S / SUBSTEPS))))
     mesh = make_gel_mesh(spec, patch)
     one_cell_volume = spec.volume_m3 / (spec.surface_grid - 1) ** 2
     if not gs._initialized:
@@ -130,7 +156,7 @@ def open_bench(
             if capture_camera
             else None,
             sim_options=gs.options.SimOptions(
-                dt=STEP_S, substeps=SUBSTEPS, gravity=(0.0, 0.0, 0.0)
+                dt=dt_s, substeps=substeps, gravity=(0.0, 0.0, 0.0)
             ),
             fem_options=gs.options.FEMOptions(
                 use_implicit_solver=True,
@@ -175,11 +201,7 @@ def open_bench(
                 if capture_camera
                 else None,
             )
-            start_z = (
-                contact_height(spec, shape, y0, radius_m)
-                + radius_m
-                + (RELEASE_GAP_M if release and not free else GAP_M)
-            )
+            start_z = contact_height(spec, shape, y0, radius_m) + radius_m + clearance_m
             stage = scene.add_entity(
                 stage_morph(
                     Path(scratch),
@@ -188,6 +210,7 @@ def open_bench(
                     (x0, y0, start_z),
                     free=free,
                     xyz=xyz,
+                    yaw=yaw,
                 ),
                 material=gs.materials.Rigid(coup_friction=spec.friction),
                 surface=gs.surfaces.Default(color=(0.94, 0.58, 0.24, 1.0), smooth=True)
@@ -206,7 +229,7 @@ def open_bench(
                     far=8 * span,
                     GUI=False,
                 )
-            scene.build()
+            build_scene(scene, capture_camera=capture_camera)
             rest = gel.get_state().pos.detach().cpu().numpy().reshape(-1, 3).copy()
             tets = gel.get_el2v().detach().cpu().numpy().copy()
             bonded = np.flatnonzero(np.isclose(rest[:, 2], 0.0, atol=1e-9)).astype(
@@ -224,10 +247,11 @@ def open_bench(
                 sample_positions=lambda: (
                     gel.get_state().pos.detach().cpu().numpy().reshape(-1, 3).copy()
                 ),
-                sample_contacts=lambda: _sample_contacts(scene),
+                sample_contacts=lambda: _sample_contacts(scene, dt_s / substeps),
                 start=(x0, y0, start_z),
                 metadata={
                     "tets": tets,
+                    "substep_s": dt_s / substeps,
                     "housing_size_m": np.asarray(housing_size),
                     "housing_center_m": np.asarray(housing_center),
                     "sphere_radius": np.asarray(radius_m),

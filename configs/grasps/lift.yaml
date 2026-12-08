@@ -1,0 +1,9 @@
+object: {shape: box, size_mm: [22, 31, 38], mass_kg: 0.0090706}
+sequence:
+  - {action: approach, duration_s: 0.082}
+  - {action: close, duration_s: 0.164}
+  - {action: hold, duration_s: 0.042}
+  - {action: lift, height_mm: 45, duration_s: 0.172}
+  - {action: hold, duration_s: 0.114}
+  - {action: open, duration_s: 0.114}
+  - {action: hold, duration_s: 0.132}

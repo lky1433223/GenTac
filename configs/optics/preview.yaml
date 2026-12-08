@@ -1,0 +1,4 @@
+# Optional, lower-resolution preview for GelSight Mini.
+width_px: 160
+height_px: 120
+blur_sigma_px: 0.325

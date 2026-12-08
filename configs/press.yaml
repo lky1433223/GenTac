@@ -1,0 +1,11 @@
+sensor: gelsight_mini
+backend: fem
+object: {shape: sphere, radius_mm: 3}
+motion: motions/slide.yaml
+simulation:
+  dt_s: 0.002
+  sample_hz: 100
+  refine_levels: 2
+  force_resolution: [32, 24]
+  reference_mm: [0, 0, 0]
+recording: {level: full}

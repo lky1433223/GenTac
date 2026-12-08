@@ -9,6 +9,8 @@ import numpy as np
 
 from .force_control import HOLD, ForceControl
 from .indenters import PRIMITIVES, TOOLS, lower_samples, tool_mesh
+from .motion import Motion
+from .progress import progress
 from .sensor import GelSpec, HousingSpec, make_tapered_housing
 
 STEP_S = 0.002
@@ -19,13 +21,21 @@ STAGE_KP = 40_000.0
 STAGE_KV = 60.0
 STAGE_MAX_FORCE_N = 30.0
 STAGE_LINK_MASS_KG = 0.02
+STAGE_YAW_KP = 0.25
+STAGE_YAW_KV = 0.00035
+STAGE_MAX_TORQUE_NM = 0.09
 
 
 SHAPES = tuple(TOOLS)
 
 
 def stage_urdf(
-    radius_m: float, shape: str = "sphere", *, free: bool = False, xyz: bool = False
+    radius_m: float,
+    shape: str = "sphere",
+    *,
+    free: bool = False,
+    xyz: bool = False,
+    yaw: bool = False,
 ) -> str:
     """Build a slide whose tool datum lies one nominal radius above the tip."""
     if shape not in SHAPES:
@@ -59,6 +69,18 @@ def stage_urdf(
         if xyz
         else ""
     )
+    yaw_stage = (
+        f"""
+      <link name="vertical">
+        <inertial><mass value="{STAGE_LINK_MASS_KG}"/><inertia ixx="1e-6" iyy="1e-6" izz="1e-6" ixy="0" ixz="0" iyz="0"/></inertial>
+      </link>
+      <joint name="yaw" type="continuous">
+        <parent link="vertical"/><child link="indenter"/><axis xyz="0 0 1"/>
+        <limit effort="{STAGE_MAX_TORQUE_NM}" velocity="100"/>
+      </joint>"""
+        if yaw
+        else ""
+    )
     return f"""<robot name="indentation_stage">
       <link name="base"/>
       <link name="carriage">
@@ -70,8 +92,9 @@ def stage_urdf(
         <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
       </joint>
       {y_slide}
+      {yaw_stage}
       <joint name="slide_z" type="prismatic">
-        <parent link="{"lateral" if xyz else "carriage"}"/><child link="indenter"/><axis xyz="0 0 1"/>
+        <parent link="{"lateral" if xyz else "carriage"}"/><child link="{"vertical" if yaw else "indenter"}"/><axis xyz="0 0 1"/>
         <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
       </joint>
     </robot>"""
@@ -85,6 +108,7 @@ def stage_morph(
     *,
     free: bool = False,
     xyz: bool = False,
+    yaw: bool = False,
 ) -> Any:
     """Load the identical unmodified surface for collision and display."""
     import genesis as gs
@@ -94,7 +118,9 @@ def stage_morph(
     if shape not in PRIMITIVES:
         tool_mesh(shape, radius).export(directory / "tool.obj", digits=12)
         options.update(convexify=False, decimate=False, watertighten=None)
-    path.write_text(stage_urdf(radius, shape, free=free, xyz=xyz), encoding="utf-8")
+    path.write_text(
+        stage_urdf(radius, shape, free=free, xyz=xyz, yaw=yaw), encoding="utf-8"
+    )
     return gs.morphs.URDF(file=str(path), pos=position, fixed=not free, **options)
 
 
@@ -103,16 +129,22 @@ def _smooth_ramp(phase: float) -> float:
     return phase**2 * (3 - 2 * phase)
 
 
-def contact_height(spec: GelSpec, shape: str, y: float, radius: float) -> float:
+def contact_height(
+    spec: GelSpec, shape: str, y: float, radius: float, *, yaw: float = 0.0
+) -> float:
     """Return tool bottom Z at first contact with the rest surface."""
     if not spec.crown_m:
         return spec.size_m[2]
     if shape not in PRIMITIVES:
         pts = lower_samples(shape, radius)
-        return float(np.max(spec.height_at(y + pts[:, 1]) - pts[:, 2]) - radius)
+        transverse = np.sin(yaw) * pts[:, 0] + np.cos(yaw) * pts[:, 1]
+        return float(np.max(spec.height_at(y + transverse) - pts[:, 2]) - radius)
     if shape != "sphere":
         # The highest point under a flat footprint is closest to the crown.
-        return float(spec.height_at(np.clip(0.0, y - radius, y + radius)))
+        span = (
+            radius * (abs(np.sin(yaw)) + abs(np.cos(yaw))) if shape == "box" else radius
+        )
+        return float(spec.height_at(np.clip(0.0, y - span, y + span)))
     knots = np.linspace(-spec.size_m[1] / 2, spec.size_m[1] / 2, spec.surface_grid)
     slope = np.diff(spec.height_at(knots)) / np.diff(knots)
     # Maximize surface Z minus the sphere sag on each intersecting strip.
@@ -336,6 +368,7 @@ class BenchScene:
     sample_contacts: Callable[[], tuple[np.ndarray, np.ndarray]]
     start: tuple[float, float, float]
     metadata: dict
+    sample_backend_positions: Callable[[], np.ndarray] | None = None
 
     def run(self, **trajectory_options: Any) -> dict:
         """Capture the offline trajectory using this scene."""
@@ -347,9 +380,19 @@ class BenchScene:
             sample_positions=self.sample_positions,
             sample_contacts=self.sample_contacts,
             start=self.start,
+            sample_backend_positions=self.sample_backend_positions,
             **trajectory_options,
         )
         return {**state, **self.metadata}
+
+
+def build_scene(scene: Any, *, capture_camera: bool) -> None:
+    """Build a Genesis scene without allocating OpenGL for camera-free runs."""
+    if not capture_camera:
+        # Genesis 1.4.6 also builds a rasterizer when renderer=None. A rasterizer
+        # without a context skips OpenGL allocation in its build method.
+        scene._visualizer._rasterizer._context = None
+    scene.build()
 
 
 def configure_slides(stage: Any, axes: str) -> list[int]:
@@ -378,48 +421,87 @@ def run_stage(
     release: bool,
     start: tuple[float, float, float],
     control: ForceControl | None = None,
+    motion: Motion | None = None,
+    dt_s: float = STEP_S,
+    sample_backend_positions: Callable[[], np.ndarray] | None = None,
 ) -> dict[str, np.ndarray]:
     """Drive the same stage and sample the same physical instants on both backends."""
     tool = stage.get_link("indenter")
-    if control is not None:
+    force_mode = motion.mode == "force" if motion is not None else control is not None
+    boundary_steps = set(motion.boundaries) if motion is not None else set()
+    commands, quats, angular, quiet, target_quats, backend_frames = (
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+    )
+    if force_mode:
         mass = float(tool.get_mass().item())
-        weight = mass * control.gravity_m_s2
-        if control.force_n[2] >= weight:
+        weight = mass * control.gravity_m_s2 if control is not None else 0.0
+        if control is not None and control.force_n[2] >= weight:
             raise ValueError("The combined target and weight must press into the gel")
-        commands, quats, angular, quiet = [], [], [], []
         streak = 0
         previous = np.zeros(6)
-    else:
+    elif motion is None:
         assert depth_m is not None
         dofs = configure_slides(stage, "xz")
+    else:
+        dofs = configure_slides(stage, "xyz")
+        yaw_dofs = stage.get_joint("yaw").dofs_idx_local
+        # The URDF default rotor inertia is 0.1 kg m², far above the
+        # millimeter-scale tool inertia already authored on the indenter.
+        stage.set_dofs_armature([0.0], yaw_dofs)
+        stage.set_dofs_kp([STAGE_YAW_KP], yaw_dofs)
+        stage.set_dofs_kv([STAGE_YAW_KV], yaw_dofs)
+        stage.set_dofs_force_range(
+            [-STAGE_MAX_TORQUE_NM], [STAGE_MAX_TORQUE_NM], yaw_dofs
+        )
+        dofs.extend(yaw_dofs)
     frames, centers, targets, velocities, frame_steps = [], [], [], [], []
     points, forces, offsets, images = [], [], [0], []
-    for step in range(steps + 1):
-        if control is not None:
-            command = control.command(step / steps, release)
+    for step in progress(
+        range(steps + 1),
+        total=steps + 1,
+        desc="Simulating press",
+        phase=motion.action_name.__getitem__ if motion is not None else None,
+    ):
+        if force_mode:
+            command = (
+                motion.targets[step]
+                if motion is not None
+                else control.command(step / steps, release)
+            )
             if step:
                 tool.apply_external_wrench(
                     force=command[:3] - [0.0, 0.0, weight], torque=command[3:]
                 )
+        elif motion is not None:
+            position = motion.targets[step]
+            if step:
+                stage.control_dofs_position(position, dofs)
         else:
             lateral, travel = trajectory(step, steps, depth_m, slide_m, release)
             if step:
                 stage.control_dofs_position([lateral, -travel], dofs)
         if step:
             scene.step()
-        if control is not None:
+        save = step % save_every == 0 or step == steps or step in boundary_steps
+        if force_mode or (motion is not None and save):
             velocity = tool.get_vel().detach().cpu().numpy().reshape(3).copy()
             omega = tool.get_ang().detach().cpu().numpy().reshape(3).copy()
+        if force_mode:
             twist = np.r_[velocity, omega]
-            phase = step / steps / (0.7 if release else 1.0)
-            still = (
-                not control.cycles
-                and 0.6 <= phase <= 1.0
-                and HOLD.quiet(twist, previous, STEP_S)
-            )
+            if motion is not None:
+                loaded_hold = motion.action_name[step] == "hold" and command[2] < 0
+            else:
+                phase = step / steps / (0.7 if release else 1.0)
+                loaded_hold = not control.cycles and 0.6 <= phase <= 1.0
+            still = loaded_hold and HOLD.quiet(twist, previous, dt_s)
             previous = twist
             streak = streak + 1 if still else 0
-        if step % save_every and step != steps:
+        if not save:
             continue
         if step:
             xyz, force = sample_contacts()
@@ -428,12 +510,19 @@ def run_stage(
         offsets.append(offsets[-1] + (len(xyz) if step else 0))
         frames.append(sample_positions() if step else rest)
         centers.append(tool.get_pos().detach().cpu().numpy().reshape(3).copy())
-        if control is not None:
-            commands.append(command)
+        if motion is not None and sample_backend_positions is not None:
+            backend_frames.append(sample_backend_positions())
+        if motion is not None or force_mode:
             quats.append(tool.get_quat().detach().cpu().numpy().reshape(4).copy())
             velocities.append(velocity)
             angular.append(omega)
+        if force_mode:
+            commands.append(command)
             quiet.append(streak >= HOLD.consecutive_steps)
+        elif motion is not None:
+            targets.append(np.asarray(start) + position[:3])
+            half_yaw = position[3] / 2
+            target_quats.append([np.cos(half_yaw), 0.0, 0.0, np.sin(half_yaw)])
         else:
             targets.append(np.asarray(start) + [lateral, 0, -travel])
             vx, vz = stage.get_dofs_velocity(dofs).detach().cpu().numpy().reshape(2)
@@ -445,31 +534,46 @@ def run_stage(
         "rest": rest,
         "positions": np.stack(frames),
         "step": np.asarray(frame_steps),
-        "time_s": STEP_S * np.asarray(frame_steps),
+        "time_s": dt_s * np.asarray(frame_steps),
         "contact_offsets": np.asarray(offsets),
         "contact_points_m": np.concatenate(points),
         "contact_forces_n": np.concatenate(forces),
         "indenter_center": np.stack(centers),
         "indenter_velocity": np.asarray(velocities),
     }
-    if control is not None:
+    if quats:
         state.update(
-            command_wrench=np.stack(commands),
             indenter_quat_wxyz=np.stack(quats),
             indenter_angular_velocity_rad_s=np.stack(angular),
-            quiet_hold=np.asarray(quiet),
+        )
+    if force_mode:
+        state.update(
+            command_wrench=np.stack(commands),
             tool_mass_kg=np.asarray(mass),
         )
+        state["quiet_hold"] = np.asarray(quiet)
     else:
         state["indenter_target_center"] = np.stack(targets)
+    if target_quats:
+        state["indenter_target_quat_wxyz"] = np.stack(target_quats)
+    if motion is not None:
+        state["backend_xyz_m"] = (
+            np.stack(backend_frames) if backend_frames else state["positions"]
+        )
     if not all(np.isfinite(array).all() for array in state.values()):
         raise RuntimeError("The bench produced non-finite readings")
-    if (
+    if motion is None and (
         not len(state["contact_forces_n"])
         or np.max(np.abs(state["positions"] - rest)) < 1e-9
     ):
         raise RuntimeError(
             "No measurable contact sampled. Increase steps or decrease save interval."
+        )
+    if motion is not None:
+        state.update(
+            action_index=motion.action_index[frame_steps],
+            action_name=motion.action_name[frame_steps],
+            action_phase=motion.action_phase[frame_steps],
         )
     if images:
         state["camera_rgb"] = np.stack(images)

@@ -532,9 +532,11 @@ dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pillow" },
+    { name = "pyyaml" },
     { name = "quadrants" },
     { name = "scipy" },
     { name = "torch" },
+    { name = "tqdm" },
     { name = "trimesh" },
 ]
 
@@ -550,9 +552,11 @@ requires-dist = [
     { name = "mitsuba", marker = "extra == 'pathtrace'", specifier = ">=3.9.1" },
     { name = "numpy" },
     { name = "pillow" },
+    { name = "pyyaml" },
     { name = "quadrants" },
     { name = "scipy" },
     { name = "torch" },
+    { name = "tqdm" },
     { name = "trimesh" },
 ]
 provides-extras = ["pathtrace"]

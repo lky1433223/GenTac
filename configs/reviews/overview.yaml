@@ -1,0 +1,3 @@
+layout: overview
+panels: [scene, tactile, delta, physics, surface, marker, force, wrench]
+fps: 10

@@ -9,11 +9,12 @@ from xml.etree import ElementTree
 import genesis as gs
 import numpy as np
 
-from .bench import STEP_S, _smooth_ramp
+from .bench import STEP_S, _smooth_ramp, build_scene
 from .contact import contact_metadata, contact_series
 from .indentation import _save_run
 from .markers import bind_markers, bind_surface_markers
 from .presets import get_sensor
+from .progress import progress
 from .sap import SAP_ITERATIONS, SUBSTEPS
 from .sensor import make_gel_mesh
 from .tactile_camera import CameraSpec
@@ -139,19 +140,19 @@ def _add_robot(scene, path):
     )
 
 
-def _plan(path, lift_m, offset, opening):
+def _plan(path, elevations, object_center, offset, opening):
     scene = gs.Scene(show_viewer=False, renderer=None)
     try:
         robot = _add_robot(scene, path)
-        scene.build()
+        build_scene(scene, capture_camera=False)
         hand = robot.get_link("hand")
-        hand_z = _BLOCK_CENTER_M[2] + 0.0584 + _FINGER_OFFSET[2]
-        waypoints = []
+        hand_z = object_center[2] + 0.0584 + _FINGER_OFFSET[2]
+        waypoints = {}
         seed = _JOINT_START
-        for height in (hand_z + _APPROACH_M, hand_z, hand_z + lift_m):
+        for elevation in elevations:
             seed, error = robot.inverse_kinematics(
                 hand,
-                pos=[*_BLOCK_CENTER_M[:2], height],
+                pos=[*object_center[:2], hand_z + elevation],
                 quat=_HAND_QUAT,
                 init_qpos=seed,
                 max_samples=4,
@@ -162,8 +163,8 @@ def _plan(path, lift_m, offset, opening):
                 raise RuntimeError("Franka could not reach the grasp waypoint")
             waypoint = _numpy(seed)
             waypoint[-2:] = opening
-            waypoints.append(waypoint)
-        robot.set_qpos(waypoints[0])
+            waypoints[elevation] = waypoint
+        robot.set_qpos(waypoints[_APPROACH_M])
         poses = [_sensor_pose(robot.get_link(name), offset) for name in _FINGERS]
         return waypoints, poses
     finally:
@@ -232,7 +233,7 @@ def _add_fem(scene, spec, mesh_path, position, rotation, quaternion, modulus):
     return gel
 
 
-def _grasp_scene(backend, spec, lift_m, capture_camera):
+def _grasp_scene(backend, spec, lift_m, capture_camera, object_size):
     if backend == "fem":
         substeps = SUBSTEPS
         solver_options = {
@@ -258,11 +259,17 @@ def _grasp_scene(backend, spec, lift_m, capture_camera):
         from .mpm import mpm_options, mpm_substeps
 
         substeps = mpm_substeps(spec)
+        extra_y = max(0.0, (object_size[1] - _BLOCK_SIZE_M[1]) / 2)
+        extra_z = (object_size[2] - _BLOCK_SIZE_M[2]) / 2
         solver_options = {
             "mpm_options": mpm_options(
                 spec,
-                lower_bound=(0.459, -0.033, -0.007),
-                upper_bound=(0.501, 0.033, 0.041 + max(lift_m, _APPROACH_M)),
+                lower_bound=(0.459, -0.033 - extra_y, -0.007 + min(0, extra_z)),
+                upper_bound=(
+                    0.501,
+                    0.033 + extra_y,
+                    0.041 + max(0, extra_z) + max(lift_m, _APPROACH_M),
+                ),
             ),
             "coupler_options": gs.options.LegacyCouplerOptions(rigid_mpm=True),
         }
@@ -306,20 +313,166 @@ def _setup_sensor(backend, entity, spec, link, pose, marks):
         faces, _, _ = bind_markers(local, tets, np.empty((0, 3)))
         vertices, remap = np.unique(faces, return_inverse=True)
         rest, faces = local[vertices], remap.reshape(faces.shape)
-        positions = lambda: _numpy(entity.get_state().pos).reshape(-1, 3)[vertices]
+
+        def sample_positions():
+            world = _numpy(entity.get_state().pos).reshape(-1, 3)
+            return world[vertices], world
     else:
-        from .mpm import bind_gel
+        from .mpm import _particles, bind_gel
 
         tracker = bind_gel(entity, spec, link, position=pose[0], rotation=pose[1])
         rest, faces = tracker.rest, tracker.faces
-        positions = lambda: tracker.positions(entity)
+        tets = None
+
+        def sample_positions():
+            return tracker.positions(entity), _particles(entity)
 
     marker_faces, weights = bind_surface_markers(rest, faces, marks)
-    return rest, faces, marker_faces, weights, positions
+    return rest, faces, marker_faces, weights, sample_positions, tets
+
+
+def _motion_segments(motion, steps, lift_m, compression_m, thickness_m):
+    """Resolve timed commands into total step count and segment endpoints."""
+    if motion is None:
+        return steps, None, lift_m
+    if not motion or any(not isinstance(command, dict) for command in motion):
+        raise ValueError("Grasp motion must contain action mappings")
+    phases = []
+    first_action = motion[0].get("action")
+    if first_action != "approach":
+        phases.append(("approach", 0, max(1, round(0.10 * steps)), 0.0))
+    end = phases[-1][2] if phases else 0
+    duration_s = end * STEP_S
+    parameters = {
+        "approach": set(),
+        "close": {"compression_mm"},
+        "hold": set(),
+        "lift": {"height_mm"},
+        "open": set(),
+    }
+    for command in motion:
+        action = command.get("action")
+        if not isinstance(action, str) or action not in parameters:
+            raise ValueError(f"Unknown grasp action {action!r}")
+        extra = command.keys() - {"action", "duration_s"} - parameters[action]
+        if extra:
+            raise ValueError(f"Unknown settings for grasp action {action!r}: {extra}")
+        if action == "approach" and phases:
+            raise ValueError("Grasp approach must be the first action")
+        duration = command.get("duration_s")
+        if (
+            not isinstance(duration, (float, int))
+            or not np.isfinite(duration)
+            or duration < STEP_S
+        ):
+            raise ValueError(f"Grasp action duration must be at least {STEP_S:g} s")
+        duration_s += duration
+        next_end = round(duration_s / STEP_S)
+        value = 0.0
+        if action == "close":
+            value = float(command.get("compression_mm", compression_m * 1000)) / 1000
+            if not 0 < value < thickness_m:
+                raise ValueError("Grasp compression must be below the gel thickness")
+        elif action == "lift":
+            value = float(command.get("height_mm", lift_m * 1000)) / 1000
+            if not 0 < value <= 0.07:
+                raise ValueError("Grasp lift must be positive and at most 70 mm")
+        phases.append((action, end, next_end, value))
+        end = next_end
+    return end, phases, max((p[3] for p in phases if p[0] == "lift"), default=0.0)
+
+
+def _robot_mesh(robot):
+    vertices, faces, links, colors = [], [], [], []
+    vertex_offset = 0
+    for geom in robot.vgeoms:
+        rotation = gs.utils.geom.quat_to_R(geom.init_quat)
+        vertex = geom.init_vverts @ rotation.T + geom.init_pos
+        face = geom.init_vfaces
+        texture = geom.surface.get_rgba()
+        rgba = getattr(texture, "color", (0.72, 0.74, 0.77, 1.0))
+        if len(rgba) == 3:
+            rgba = (*rgba, 1.0)
+        vertices.append(vertex)
+        faces.append(face + vertex_offset)
+        links.append(np.full(len(face), geom.link.idx_local, dtype=np.int32))
+        colors.append(np.broadcast_to(rgba, (len(face), 4)))
+        vertex_offset += len(vertex)
+    return {
+        "robot_link_names": np.asarray([link.name for link in robot.links]),
+        "robot_mesh_vertices_m": np.concatenate(vertices),
+        "robot_mesh_faces": np.concatenate(faces),
+        "robot_mesh_face_link": np.concatenate(links),
+        "robot_mesh_face_rgba": np.concatenate(colors),
+    }
+
+
+def _default_targets(step, steps, waypoints, lift_m, opening, closed):
+    start, grasp, raised = (
+        waypoints[elevation] for elevation in (_APPROACH_M, 0.0, lift_m)
+    )
+    fraction = step / steps
+    approach = _smooth_ramp(fraction / _PHASE_END["approach"])
+    close = _smooth_ramp((fraction - _PHASE_END["approach"]) / 0.20)
+    close -= _smooth_ramp((fraction - _PHASE_END["hold"]) / 0.14)
+    lift = _smooth_ramp((fraction - 0.35) / 0.21)
+    target = start[:7] + approach * (grasp[:7] - start[:7])
+    target += lift * (raised[:7] - grasp[:7])
+    phase = next(
+        (
+            name
+            for name, end in (
+                ("approach", 0.10),
+                ("close", 0.30),
+                ("hold_before_lift", 0.35),
+                ("lift", 0.56),
+                ("hold", 0.70),
+                ("open", 0.84),
+            )
+            if step <= round(end * steps)
+        ),
+        "settle",
+    )
+    return target, opening + close * (closed - opening), phase
+
+
+def _timed_targets(phases, waypoints, opening, uncompressed):
+    arm = waypoints[_APPROACH_M][:7]
+    fingers = opening
+    yield arm, fingers, phases[0][0]
+    for action, start, end, value in phases:
+        target_arm = arm
+        target_fingers = fingers
+        if action == "approach":
+            target_arm = waypoints[0.0][:7]
+        elif action == "close":
+            target_fingers = uncompressed - value
+        elif action == "lift":
+            target_arm = waypoints[value][:7]
+        elif action == "open":
+            target_fingers = opening
+        for index in range(1, end - start + 1):
+            fraction = _smooth_ramp(index / (end - start))
+            yield (
+                arm + fraction * (target_arm - arm),
+                fingers + fraction * (target_fingers - fingers),
+                action,
+            )
+        arm, fingers = target_arm, target_fingers
 
 
 def _simulate(
-    backend, preset, steps, save_every, lift_m, compression_m, modulus, capture_camera
+    backend,
+    preset,
+    steps,
+    save_every,
+    lift_m,
+    compression_m,
+    modulus,
+    capture_camera,
+    phases,
+    object_size,
+    object_mass,
 ):
     spec = preset.gel
     marks = preset.markers.positions(spec)
@@ -327,9 +480,25 @@ def _simulate(
         directory = Path(scratch)
         robot_path, carrier_thickness = _robot_asset(directory, spec, preset.housing)
         offset = _bond_offset(preset.housing)
-        opening = _OPEN_M + preset.housing.plate_depth_m
-        (start, grasp, raised), poses = _plan(robot_path, lift_m, offset, opening)
-        scene, substeps = _grasp_scene(backend, spec, lift_m, capture_camera)
+        extra_opening = max(0.0, (object_size[1] - _BLOCK_SIZE_M[1]) / 2)
+        opening = _OPEN_M + preset.housing.plate_depth_m + extra_opening
+        uncompressed = object_size[1] / 2 - offset[1] + spec.size_m[2]
+        compressions = (
+            [value for action, _, _, value in phases if action == "close"]
+            if phases is not None
+            else [compression_m]
+        )
+        if opening > 0.04 or any(
+            not 0 <= uncompressed - value < opening for value in compressions
+        ):
+            raise ValueError("Object width and compression exceed Franka finger travel")
+        center = (*_BLOCK_CENTER_M[:2], object_size[2] / 2)
+        lifts = [p[3] for p in phases if p[0] == "lift"] if phases else [lift_m]
+        elevations = dict.fromkeys((_APPROACH_M, 0.0, *lifts))
+        waypoints, poses = _plan(robot_path, elevations, center, offset, opening)
+        scene, substeps = _grasp_scene(
+            backend, spec, lift_m, capture_camera, object_size
+        )
         try:
             if backend == "fem":
                 backend_info = {
@@ -368,9 +537,9 @@ def _simulate(
                 name="support",
             )
             block = scene.add_entity(
-                gs.morphs.Box(size=_BLOCK_SIZE_M, pos=_BLOCK_CENTER_M),
+                gs.morphs.Box(size=object_size, pos=center),
                 material=gs.materials.Rigid(
-                    rho=_BLOCK_DENSITY,
+                    rho=object_mass / float(np.prod(object_size)),
                     friction=0.4,
                     coup_friction=spec.friction,
                     coup_softness=_OBJECT_COUP_SOFTNESS_M,
@@ -413,8 +582,9 @@ def _simulate(
                     far=3.0,
                     GUI=False,
                 )
-            scene.build()
-            arm, finger_dofs = _configure_robot(robot, start)
+            build_scene(scene, capture_camera=capture_camera)
+            arm, finger_dofs = _configure_robot(robot, waypoints[_APPROACH_M])
+            robot_mesh = _robot_mesh(robot)
             fingers = [robot.get_link(name) for name in _FINGERS]
             tracks = [
                 _setup_sensor(backend, gel, spec, link, pose, marks)
@@ -423,21 +593,34 @@ def _simulate(
             if backend == "mpm":
                 recorder.track_link(block.base_link)
 
-            closed = _BLOCK_SIZE_M[1] / 2 - offset[1] + spec.size_m[2] - compression_m
             shared, finger_frames = [], [[], []]
             camera_frames = []
             empty = np.empty((0, 3))
             contacts = [(empty, empty), (empty, empty)]
-            phase_samples = {round(edge * steps) for edge in _PHASE_END.values()}
-            for step in range(steps + 1):
-                fraction = step / steps
-                approach = _smooth_ramp(fraction / _PHASE_END["approach"])
-                close = _smooth_ramp((fraction - _PHASE_END["approach"]) / 0.20)
-                close -= _smooth_ramp((fraction - _PHASE_END["hold"]) / 0.14)
-                lift = _smooth_ramp((fraction - 0.35) / 0.21)
-                target = start[:7] + approach * (grasp[:7] - start[:7])
-                target += lift * (raised[:7] - grasp[:7])
-                finger_target = opening + close * (closed - opening)
+            if phases is None:
+                phase_samples = {round(edge * steps) for edge in _PHASE_END.values()}
+                targets = (
+                    _default_targets(
+                        step,
+                        steps,
+                        waypoints,
+                        lift_m,
+                        opening,
+                        uncompressed - compression_m,
+                    )
+                    for step in range(steps + 1)
+                )
+            else:
+                phase_samples = {end for _, _, end, _ in phases}
+                targets = _timed_targets(phases, waypoints, opening, uncompressed)
+            for step, (target, finger_target, phase) in enumerate(
+                progress(
+                    targets,
+                    total=steps + 1,
+                    desc="Franka grasp",
+                    phase=lambda item: item[2],
+                )
+            ):
                 feedback = np.zeros((2, 6))
                 if step:
                     robot.control_dofs_position(target, arm)
@@ -478,6 +661,9 @@ def _simulate(
                         _numpy(block.get_quat()),
                         _numpy(robot.get_qpos()),
                         feedback,
+                        phase,
+                        _numpy(robot.get_links_pos()),
+                        _numpy(robot.get_links_quat()),
                     )
                 )
                 if camera is not None:
@@ -486,22 +672,30 @@ def _simulate(
                     fingers, finger_frames, tracks, contacts, strict=True
                 ):
                     origin, rotation = _sensor_pose(finger, offset)
-                    surface = (track[4]() - origin) @ rotation
+                    surface, backend_world = track[4]()
                     frames.append(
                         (
                             origin,
                             rotation,
-                            surface,
+                            (surface - origin) @ rotation,
                             (points - origin) @ rotation,
                             forces @ rotation,
+                            (backend_world - origin) @ rotation,
                         )
                     )
         finally:
             scene.destroy()
 
-    step, block_positions, block_quaternions, qpos, feedback = map(
-        np.stack, zip(*shared, strict=True)
-    )
+    (
+        step,
+        block_positions,
+        block_quaternions,
+        qpos,
+        feedback,
+        phase,
+        link_pos,
+        link_quat,
+    ) = map(np.stack, zip(*shared, strict=True))
     state = {
         "step": step,
         "time_s": step * STEP_S,
@@ -509,13 +703,17 @@ def _simulate(
         "object_quat_wxyz": block_quaternions,
         "robot_qpos": qpos,
         "applied_finger_wrench_world": feedback,
+        "phase": phase,
+        "robot_link_xyz_m": link_pos,
+        "robot_link_quat_wxyz": link_quat,
+        **robot_mesh,
     }
     if camera_frames:
         state["camera_rgb"] = np.stack(camera_frames)
     return (
         state,
         finger_frames,
-        [track[:4] for track in tracks],
+        [(*track[:4], track[5]) for track in tracks],
         carrier_thickness,
         substeps,
         backend_info,
@@ -539,9 +737,21 @@ def run(
     force_resolution: tuple[int, int] = (32, 24),
     reference_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
     overwrite: bool = False,
+    motion: list[dict] | None = None,
+    size_mm: tuple[float, float, float] | None = None,
+    mass_kg: float | None = None,
+    offline: bool = False,
 ) -> dict:
-    """Save synchronized Franka, object, and both sensor trajectories."""
+    """Save synchronized Franka, object, and both sensor trajectories.
+
+    A timed motion supplies action dictionaries with durations in seconds and
+    optional close compression or lift height in millimetres. With no motion,
+    the original approach, grasp, lift and release timing is used.
+    """
     preset = get_sensor(sensor)
+    if offline:
+        capture_camera = False
+        tactile_camera = False
     if (
         tactile_camera
         and optics
@@ -581,6 +791,22 @@ def run(
         raise ValueError(
             "Use a positive lift up to 70 mm, compression below the gel thickness and a positive modulus"
         )
+    object_size = _BLOCK_SIZE_M
+    if size_mm is not None:
+        size = np.asarray(size_mm, dtype=float)
+        if size.shape != (3,) or not np.isfinite(size).all() or (size <= 0).any():
+            raise ValueError(
+                "Use three positive finite object dimensions in millimetres"
+            )
+        object_size = tuple(size / 1000)
+    object_mass = (
+        float(np.prod(object_size) * _BLOCK_DENSITY) if mass_kg is None else mass_kg
+    )
+    if not np.isfinite(object_mass) or object_mass <= 0:
+        raise ValueError("Object mass must be positive and finite")
+    steps, phases, lift_m = _motion_segments(
+        motion, steps, lift_m, compression_m, preset.gel.size_m[2]
+    )
     if output.exists() and not output.is_dir():
         raise NotADirectoryError(output)
     if output.exists() and not overwrite:
@@ -596,24 +822,43 @@ def run(
         compression_m,
         hydroelastic_modulus_pa,
         capture_camera,
+        phases,
+        object_size,
+        object_mass,
     )
-    if not all(np.isfinite(value).all() for value in state.values()):
+    if not all(
+        np.isfinite(value).all() for value in state.values() if value.dtype.kind != "U"
+    ):
         raise RuntimeError("Franka grasp produced nonfinite state")
     height = state["object_xyz_m"][:, 2]
-    hold = (state["step"] >= round(_PHASE_END["lift"] * steps)) & (
-        state["step"] <= round(_PHASE_END["hold"] * steps)
-    )
+    if phases is None:
+        hold = (state["step"] >= round(_PHASE_END["lift"] * steps)) & (
+            state["step"] <= round(_PHASE_END["hold"] * steps)
+        )
+    else:
+        hold = np.zeros(len(state["step"]), dtype=bool)
+        holding_after_lift = False
+        for action, start, end, _ in phases:
+            if action == "lift":
+                holding_after_lift = True
+            elif action == "open":
+                holding_after_lift = False
+            elif action == "hold" and holding_after_lift:
+                hold |= (state["step"] >= start) & (state["step"] <= end)
     hold_rise = float(np.min(height[hold]) - height[0]) if hold.any() else None
     object_rotation = gs.utils.geom.quat_to_R(state["object_quat_wxyz"])
-    clearance = height - np.abs(object_rotation[:, 2, :]) @ (
-        np.array(_BLOCK_SIZE_M) / 2
-    )
+    clearance = height - np.abs(object_rotation[:, 2, :]) @ (np.array(object_size) / 2)
     state["object_floor_clearance_m"] = clearance
-    object_mass = float(np.prod(_BLOCK_SIZE_M) * _BLOCK_DENSITY)
     force_threshold = 0.05 * object_mass * 9.81
     minimum_clearance = min(0.004, 0.2 * lift_m)
     hold_count = int(hold.sum())
     hold_clearance = float(clearance[hold].min()) if hold_count else None
+    peak_compression = compression_m
+    if phases is not None:
+        peak_compression = max(
+            (value for action, _, _, value in phases if action == "close"),
+            default=0.0,
+        )
     report = {
         "scenario": "franka_grasp",
         "robot_asset": _ROBOT_ASSET,
@@ -624,7 +869,7 @@ def run(
         "step_s": STEP_S,
         "substep_s": STEP_S / substeps,
         "mechanics": backend_info,
-        "object_size_m": _BLOCK_SIZE_M,
+        "object_size_m": object_size,
         "object_mass_kg": object_mass,
         "lift_target_m": lift_m,
         "maximum_object_rise_m": float(height.max() - height[0]),
@@ -634,9 +879,22 @@ def run(
         "minimum_required_hold_clearance_m": minimum_clearance,
         "minimum_required_hold_force_n": force_threshold,
         "final_object_rise_m": float(height[-1] - height[0]),
-        "commanded_compression_m": compression_m,
+        "commanded_compression_m": peak_compression,
         "carrier_thickness_m": carrier_thickness,
-        "phase_end_fractions": _PHASE_END,
+        "phase_end_fractions": _PHASE_END if phases is None else None,
+        "motion": [
+            {
+                "action": action,
+                "start_step": start,
+                "end_step": end,
+                "duration_s": (end - start) * STEP_S,
+                **({"compression_mm": value * 1000} if action == "close" else {}),
+                **({"height_mm": value * 1000} if action == "lift" else {}),
+            }
+            for action, start, end, value in phases
+        ]
+        if phases is not None
+        else None,
         "mount_reaction": "Last-substep object-on-gel force and moment applied to the finger during the next step.",
         "applied_finger_wrench_world": {
             "links": _FINGERS,
@@ -652,12 +910,18 @@ def run(
         for side, link, history, track in zip(
             _SIDES, _FINGERS, frames, tracks, strict=True
         ):
-            origin, rotation, surfaces, points, forces = zip(*history, strict=True)
-            rest, faces, marker_faces, weights = track
+            origin, rotation, surfaces, points, forces, backend_positions = zip(
+                *history, strict=True
+            )
+            rest, faces, marker_faces, weights, tets = track
             surface = np.stack(surfaces)
+            backend_positions = np.stack(backend_positions)
             marker_xyz = np.einsum("fkvi,kv->fki", surface[:, marker_faces], weights)
             marker_rest = np.einsum("kvi,kv->ki", rest[marker_faces], weights)
-            if not np.isfinite(surface).all():
+            if (
+                not np.isfinite(surface).all()
+                or not np.isfinite(backend_positions).all()
+            ):
                 raise RuntimeError(f"{side} gel returned nonfinite surface coordinates")
             offsets = np.r_[0, np.cumsum([len(sample) for sample in points])]
             contact_points = np.concatenate(points)
@@ -721,6 +985,8 @@ def run(
             arrays = dict(
                 step=state["step"],
                 time_s=state["time_s"],
+                phase=state["phase"],
+                backend_xyz_m=backend_positions,
                 surface_rest_m=rest,
                 surface_xyz_m=surface,
                 surface_faces=faces,
@@ -736,6 +1002,8 @@ def run(
                 sensor_world_rotation=np.stack(rotation),
                 **loads,
             )
+            if tets is not None:
+                arrays["backend_tets"] = tets
             _save_run(
                 stage / side,
                 arrays,
