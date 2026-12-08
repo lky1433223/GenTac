@@ -78,6 +78,13 @@ _PHOTON_HOUSING = HousingSpec(
     plate=PlateSpec(0.003, 1.49, absorption_m_inv=0.2),
 )
 
+# Preserve the lab fixture's 22 mm backing depth including the PMMA plate.
+_LAB_WHITE_HOUSING = HousingSpec(
+    overhang_m=0.001,
+    thickness_m=0.018,
+    plate=PlateSpec(0.004, 1.49, absorption_m_inv=0.2),
+)
+
 NO_LEGACY = ("lab_white", "xense_photon")
 
 SENSORS = {
@@ -140,10 +147,16 @@ SENSORS = {
     "lab_white": SensorSpec(
         "lab_white",
         replace(MINI_GEL, size_m=(0.024, 0.024, 0.004)),
-        HousingSpec(overhang_m=0.001, thickness_m=0.022),
+        _LAB_WHITE_HOUSING,
         MarkerGrid(columns=13, rows=13, margin_m=0.001),
-        CameraSpec.from_json(_OPTICS / "lab_white.json"),
-        "GenTac square test fixture, provisional geometry and white LEDs",
+        CameraSpec.from_json(
+            _OPTICS / "lab_white.json", plate=_LAB_WHITE_HOUSING.plate
+        ),
+        "GenTac square test fixture with a GelSight Mini-style support plate",
+        model_notes=(
+            "Provisional 4 mm PMMA plate with four equal white edge emitters. "
+            "The replaceable surface texture has no printed tracking dots."
+        ),
     ),
 }
 

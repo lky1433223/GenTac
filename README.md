@@ -117,11 +117,11 @@ uv run --frozen python scripts/run_bench.py --control force --shape cylinder --f
 - `state.npz` 中 `command_wrench` 是质心处的下发命令。`applied_wrench` 包含自重，力矩为下发力矩加上从参考点指向当前质心的向量与总外力的叉积。第 0 帧为施力前初态。两者与 `contact_wrench` 均按 Fx、Fy、Fz、Mx、My、Mz 排列。另存 `indenter_quat_wxyz` 和 `indenter_angular_velocity_rad_s`，力控没有位置目标。
 - 仅在 `quasistatic_mask` 为真时将外载荷作为准静态参考。满载保持时连续 5 个场景步的线速度、角速度、线加速度和角加速度模长须分别低于 0.0001 m/s、0.1 rad/s、0.05 m/s² 和 50 rad/s²。这些是暂定筛选阈值，独立于存档间隔和待验证的接触读数。保持段若漏报接触仍计入误差。`run.json` 的 `stage` 记录阈值、样本数、漏报数、六分量平均误差（凝胶读数减参考值）和 RMSE。无合格样本时误差为 `null`。单步末子步接触力可能有振荡，准静态筛选不能证明瞬时平衡，也不能给出局部力图真值。
 
-台架外壳固定于世界系，传感器原点为凝胶底面中心。Mini、GF225 和 Photon 的凝胶粘在亚克力板上，其余预设仍粘在外壳上。支撑结构通过粘接约束承载，不参与压头碰撞。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
+台架外壳固定于世界系，传感器原点为凝胶底面中心。Mini、GF225、Photon 和 `lab_white` 的凝胶粘在亚克力板上，N1 仍粘在外壳上。支撑结构通过粘接约束承载，不参与压头碰撞。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
 
 ### 方形白光传感器与实验室贴图
 
-`lab_white` 的独立配置见 [lab_white.json](src/gentac/optics/lab_white.json)。四边 LED 的三个通道等强，白平衡中性。默认 [lab_white.png](src/gentac/optics/lab_white.png) 是 800 × 800 的多尺度灰度随机测试场。外壳 26 × 26 × 22 mm，尺寸、灯位、曝光和材料均为暂定值。两种物理渲染器共用本型号配置，未提供 legacy 标定。
+`lab_white` 的独立配置见 [lab_white.json](src/gentac/optics/lab_white.json)。沿用 GelSight Mini 的分层结构，24 × 24 × 4 mm 硅胶粘接在同面积的 4 mm PMMA 板上。板的四条侧边各居中放置一个 22 × 3 mm 的等效矩形发光面，向板内发出等强白光。相机正对接触面，距粘接面 22 mm。默认 [lab_white.png](src/gentac/optics/lab_white.png) 是 800 × 800 的多尺度灰度随机测试场。台架外壳 26 × 26 × 18 mm，含板的背部总厚度为 22 mm，尺寸、灯位、曝光和材料均为暂定值。两种物理渲染器共用本型号配置，未提供 legacy 标定。
 
 ```bash
 uv run --frozen python scripts/run_bench.py --sensor lab_white --shape star --radius-mm 4.5 --slide-mm 1 --release --camera --out output/white-demo
@@ -323,20 +323,21 @@ uv run --frozen --extra pathtrace python scripts/render_tactile.py output/gf225-
 | [GelSight Mini](src/gentac/optics/gelsight_mini.json) | 3 个矩形 | −4 mm | 1.49 / 1.41 | 0.45 | 2.8 |
 | [GF225](src/gentac/optics/gf225.json) | 3 个等效荧光面 | −3 mm | 1.49 / 1.42 | 0.52 | 3.5 |
 | [千觉光子](src/gentac/optics/xense_photon.json) | 3 个矩形 | −3 mm | 1.49 / 1.41 | 0.45 | 3.0 |
+| [实验室白光](src/gentac/optics/lab_white.json) | 4 个白光矩形 | −4 mm | 1.49 / 1.41 | 0.48 | 3.0 |
 | [千觉夸克 N1](src/gentac/optics/xense_n1.json) | 6 | −7 mm | 1.40 | 0.48 | 2.6 |
 
 在台架、Franka、批量实验和离线重渲染中可使用以下选项。光学选项与 FEM / MPM 独立，`--renderer legacy` 和 MPM 的 Legacy 接触耦合器是两件事。
 
-- `--renderer raster` 从变形接触面向相机投影，按 Snell 定律穿过平面界面。光栅化后在选中三角形内重新计算折射射线交点、平滑法线及材料坐标。Mini、GF225 和 Photon 按矩形发光面的实际尺寸做等面积中点积分，计算板到凝胶的折射和立体角变化，自遮挡用直线近似。其余型号使用点源近似。统一计算余弦发射、距离平方反比、入射余弦、网格自遮挡、Beer 消光及 Fresnel 透射。只计算直达光。曲面折射投影的三角形边界以直线近似。
-- `--renderer pathtrace --spp 64` 使用可选 Mitsuba 3 的 CPU scalar_rgb 和 volpath。真实几何为变形网格，Mini、GF225 和 Photon 使用板侧矩形面光源、有限尺寸板和随形变更新的硅胶侧壁，其他型号使用有限圆盘，照明包含介质内各向同性散射、吸收、介电界面折射与多次反射。默认每像素 8 条路径、最大深度 8、固定随机种子，低采样率会产生噪声和亮点。通过 `uv run --frozen --extra pathtrace` 启用，缺少依赖时显式报错。
+- `--renderer raster` 从变形接触面向相机投影，按 Snell 定律穿过平面界面。光栅化后在选中三角形内重新计算折射射线交点、平滑法线及材料坐标。Mini、GF225、Photon 和 `lab_white` 按矩形发光面的实际尺寸做等面积中点积分，计算板到凝胶的折射和立体角变化，自遮挡用直线近似。N1 使用点源近似。统一计算余弦发射、距离平方反比、入射余弦、网格自遮挡、Beer 消光及 Fresnel 透射。只计算直达光。曲面折射投影的三角形边界以直线近似。
+- `--renderer pathtrace --spp 64` 使用可选 Mitsuba 3 的 CPU scalar_rgb 和 volpath。真实几何为变形网格，Mini、GF225、Photon 和 `lab_white` 使用板侧矩形面光源、有限尺寸板和随形变更新的硅胶侧壁，N1 使用有限圆盘，照明包含介质内各向同性散射、吸收、介电界面折射与多次反射。默认每像素 8 条路径、最大深度 8、固定随机种子，低采样率会产生噪声和亮点。通过 `uv run --frozen --extra pathtrace` 启用，缺少依赖时显式报错。
 - `--renderer legacy` 恢复上版预设。Mini 使用 Taxim 背景与多项式，GF225 使用 ViTai 背景与四层网络，N1 使用 [旧版拟合灯光](src/gentac/optics/xense_n1_legacy.json)。参见[光学资产来源](src/gentac/calibration/README.md)。
 - `--renderer analytic` 使用旧版方向光和 Blinn–Phong，可通过 `examples/near_field_leds.json` 改用旧版近场灯。旧配置中的方向光、环境光和 Phong 参数会选中这条路径。
 
-同一个传感器的两种物理渲染器使用该型号自己的参数。Mini、GF225 和 Photon 的 `edge_lights` 按板边、宽、高与相对强度定义。其余两款仍使用单一均匀介质，省略侧壁，LED 位于介质中。各型号均省略真实多层涂层和完整镜头组。非矩形 LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
+同一个传感器的两种物理渲染器使用该型号自己的参数。Mini、GF225、Photon 和 `lab_white` 的 `edge_lights` 按板边、宽、高与相对强度定义。N1 仍使用单一均匀介质，省略侧壁，LED 位于介质中。各型号均省略真实多层涂层和完整镜头组。非矩形 LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
 
 ### Raster 面光源采样
 
-Mini、GF225 和 Photon 默认沿发光面的宽、高分别按 1 mm 间距向上取整，每格取中心点，整块发光面的功率均分到所有采样点。Mini 三边为 21 × 3、17 × 3、21 × 3，GF225 为 29 × 3、29 × 3、27 × 3。每边的实际点数保存在 `run.json` 的 `tactile_camera.edge_grids_wh`。采样越密耗时越长。Mitsuba 仍使用连续矩形发光面，采样由 `--spp` 控制。
+Mini、GF225、Photon 和 `lab_white` 默认沿发光面的宽、高分别按 1 mm 间距向上取整，每格取中心点，整块发光面的功率均分到所有采样点。Mini 三边为 21 × 3、17 × 3、21 × 3，GF225 为 29 × 3、29 × 3、27 × 3，`lab_white` 四边均为 22 × 3。每边的实际点数保存在 `run.json` 的 `tactile_camera.edge_grids_wh`。采样越密耗时越长。Mitsuba 仍使用连续矩形发光面，采样由 `--spp` 控制。
 
 用 `--optics` 传入包含以下任一设置的 JSON 文件，适用于台架、双指与离线重渲染。
 

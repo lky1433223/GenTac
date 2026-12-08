@@ -1,14 +1,14 @@
 {
   "profile": "raster", "width_px": 400, "height_px": 400, "standoff_m": 0.022,
   "texture_path": "lab_white.png", "texture_srgb": true, "draw_markers": false,
-  "blur_sigma_px": 0.55, "interface_z_m": -0.008, "ior": 1.41,
+  "blur_sigma_px": 0.55, "ior": 1.41,
   "absorption_m_inv": 4, "scattering_m_inv": 2,
   "diffuse_rgb": [0.8,0.8,0.8], "roughness": 0.48, "gloss": 0.035,
-  "exposure": 12.0, "gamma": 2.2, "led_radius_m": 0.0005,
-  "leds": [
-    {"position_m":[-0.013,0,-0.006],"axis":[0.013,0,0.010],"rgb":[0.5,0.5,0.5]},
-    {"position_m":[0,0.013,-0.006],"axis":[0,-0.013,0.010],"rgb":[0.5,0.5,0.5]},
-    {"position_m":[0.013,0,-0.006],"axis":[-0.013,0,0.010],"rgb":[0.5,0.5,0.5]},
-    {"position_m":[0,-0.013,-0.006],"axis":[0,0.013,0.010],"rgb":[0.5,0.5,0.5]}
+  "exposure": 3.0, "gamma": 2.2, "edge_sample_pitch_m": 0.001,
+  "edge_lights": [
+    {"edge":"-x", "width_m":0.022, "height_m":0.003, "rgb":[1.0,1.0,1.0]},
+    {"edge":"+x", "width_m":0.022, "height_m":0.003, "rgb":[1.0,1.0,1.0]},
+    {"edge":"-y", "width_m":0.022, "height_m":0.003, "rgb":[1.0,1.0,1.0]},
+    {"edge":"+y", "width_m":0.022, "height_m":0.003, "rgb":[1.0,1.0,1.0]}
   ]
 }
