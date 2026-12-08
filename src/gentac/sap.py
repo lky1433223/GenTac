@@ -1,5 +1,7 @@
 """Fixed-bench indentation with Genesis FEM and SAP contact."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -11,9 +13,9 @@ from .bench import (
     GAP_M,
     RELEASE_GAP_M,
     STEP_S,
+    BenchScene,
     add_backing,
     contact_height,
-    run_stage,
     stage_morph,
     validate_bench,
 )
@@ -68,8 +70,46 @@ def simulate(
     The stationary mount places the sensor frame at the world origin and
     anchors the gel's bonded face.
     """
-    height = spec.size_m[2]
     validate_bench(spec, depth_m, steps, save_every, radius_m, slide_m, offset_m, shape)
+    with open_bench(
+        spec,
+        radius_m=radius_m,
+        capture_camera=capture_camera,
+        housing=housing,
+        offset_m=offset_m,
+        release=release,
+        shape=shape,
+        patch=patch,
+        free=control is not None,
+        hydroelastic_modulus_pa=hydroelastic_modulus_pa,
+    ) as live:
+        return live.run(
+            steps=steps,
+            save_every=save_every,
+            depth_m=depth_m,
+            slide_m=slide_m,
+            release=release,
+            control=control,
+        )
+
+
+@contextmanager
+def open_bench(
+    spec: GelSpec,
+    *,
+    radius_m: float,
+    hydroelastic_modulus_pa: float,
+    capture_camera: bool = False,
+    housing: HousingSpec = MINI_HOUSING,
+    offset_m: tuple[float, float] = (0.0, 0.0),
+    release: bool = False,
+    shape: str = "sphere",
+    patch: ContactPatch | None = None,
+    xyz: bool = False,
+    free: bool = False,
+) -> Iterator[BenchScene]:
+    """Build the fixed bench and release Genesis resources on exit."""
+    height = spec.size_m[2]
     x0, y0 = offset_m
     if not np.isfinite(hydroelastic_modulus_pa) or hydroelastic_modulus_pa <= 0:
         raise ValueError("Hydroelastic modulus must be positive")
@@ -138,7 +178,7 @@ def simulate(
             start_z = (
                 contact_height(spec, shape, y0, radius_m)
                 + radius_m
-                + (RELEASE_GAP_M if release and control is None else GAP_M)
+                + (RELEASE_GAP_M if release and not free else GAP_M)
             )
             stage = scene.add_entity(
                 stage_morph(
@@ -146,7 +186,8 @@ def simulate(
                     shape,
                     radius_m,
                     (x0, y0, start_z),
-                    free=control is not None,
+                    free=free,
+                    xyz=xyz,
                 ),
                 material=gs.materials.Rigid(coup_friction=spec.friction),
                 surface=gs.surfaces.Default(color=(0.94, 0.58, 0.24, 1.0), smooth=True)
@@ -175,7 +216,7 @@ def simulate(
                 raise RuntimeError("The FEM mesh has no vertices on the bonded face")
             gel.set_vertex_constraints(bonded, link=backing.base_link)
 
-            state = run_stage(
+            yield BenchScene(
                 scene,
                 stage,
                 camera,
@@ -184,21 +225,13 @@ def simulate(
                     gel.get_state().pos.detach().cpu().numpy().reshape(-1, 3).copy()
                 ),
                 sample_contacts=lambda: _sample_contacts(scene),
-                steps=steps,
-                save_every=save_every,
-                depth_m=depth_m,
-                slide_m=slide_m,
-                release=release,
                 start=(x0, y0, start_z),
-                control=control,
+                metadata={
+                    "tets": tets,
+                    "housing_size_m": np.asarray(housing_size),
+                    "housing_center_m": np.asarray(housing_center),
+                    "sphere_radius": np.asarray(radius_m),
+                },
             )
         finally:
             scene.destroy()
-
-    state.update(
-        tets=tets,
-        housing_size_m=np.asarray(housing_size),
-        housing_center_m=np.asarray(housing_center),
-        sphere_radius=np.asarray(radius_m),
-    )
-    return state

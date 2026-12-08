@@ -435,7 +435,7 @@ def _save_run(
     with TemporaryDirectory(dir=output.parent) as temp:
         staging = Path(temp)
         np.savez_compressed(staging / "state.npz", **arrays)
-        if camera is not None:
+        if "tactile_rgb" in arrays:
             rgb = arrays["tactile_rgb"]
             indices = [0, len(rgb) - 1]
             if report.get("release"):

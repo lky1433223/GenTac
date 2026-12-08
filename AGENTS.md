@@ -35,6 +35,8 @@
 
 ### 当前基线
 
+在线固定台架入口为 `scripts/run_interactive.py` 和 `gentac.BenchEnv`。FEM 与 MPM 共用离线台架建场逻辑，在线增加 Y 滑台。每次动作后直接从当前状态读取载荷和形变并渲染，默认不录制。在线逐帧同步不保证实时速度，Franka 仍使用原抓取入口。
+
 项目依赖锁定在 Genesis 1.4.6。`scripts/run_bench.py` 为台架入口，`scripts/run_indentation.py` 兼容原命令。`scripts/run_grasp.py` 为 Franka 双指入口。两者在建场景前选择后端和传感器，预设集中于 `src/gentac/presets.py`。两种后端共用表面、内部相机、标记、力图和六维力读数。力图采用传感器 XYZ 分量，采样最后一个物理子步。N1 另存静止曲面切向与法向分量及每行基向量。曲面接触区按朝外三角面的法向选取，不按最高点筛选。SAP 与 Legacy 读数均依赖锁定版本的内部接口。
 
 ### 固定台架与双指挂载

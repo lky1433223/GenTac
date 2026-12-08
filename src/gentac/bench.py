@@ -1,6 +1,7 @@
 """Common bench geometry and prescribed target path for both contact solvers."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,9 @@ STAGE_LINK_MASS_KG = 0.02
 SHAPES = tuple(TOOLS)
 
 
-def stage_urdf(radius_m: float, shape: str = "sphere", *, free: bool = False) -> str:
+def stage_urdf(
+    radius_m: float, shape: str = "sphere", *, free: bool = False, xyz: bool = False
+) -> str:
     """Build a slide whose tool datum lies one nominal radius above the tip."""
     if shape not in SHAPES:
         raise ValueError(f"Unknown indenter shape: {shape}")
@@ -44,6 +47,18 @@ def stage_urdf(radius_m: float, shape: str = "sphere", *, free: bool = False) ->
       </link>"""
     if free:
         return f'<robot name="free_tool">{tool}</robot>'
+    y_slide = (
+        f"""
+      <link name="lateral">
+        <inertial><mass value="{STAGE_LINK_MASS_KG}"/><inertia ixx="1e-6" iyy="1e-6" izz="1e-6" ixy="0" ixz="0" iyz="0"/></inertial>
+      </link>
+      <joint name="slide_y" type="prismatic">
+        <parent link="carriage"/><child link="lateral"/><axis xyz="0 1 0"/>
+        <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
+      </joint>"""
+        if xyz
+        else ""
+    )
     return f"""<robot name="indentation_stage">
       <link name="base"/>
       <link name="carriage">
@@ -54,8 +69,9 @@ def stage_urdf(radius_m: float, shape: str = "sphere", *, free: bool = False) ->
         <parent link="base"/><child link="carriage"/><axis xyz="1 0 0"/>
         <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
       </joint>
+      {y_slide}
       <joint name="slide_z" type="prismatic">
-        <parent link="carriage"/><child link="indenter"/><axis xyz="0 0 1"/>
+        <parent link="{"lateral" if xyz else "carriage"}"/><child link="indenter"/><axis xyz="0 0 1"/>
         <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
       </joint>
     </robot>"""
@@ -68,6 +84,7 @@ def stage_morph(
     position: tuple[float, float, float],
     *,
     free: bool = False,
+    xyz: bool = False,
 ) -> Any:
     """Load the identical unmodified surface for collision and display."""
     import genesis as gs
@@ -77,7 +94,7 @@ def stage_morph(
     if shape not in PRIMITIVES:
         tool_mesh(shape, radius).export(directory / "tool.obj", digits=12)
         options.update(convexify=False, decimate=False, watertighten=None)
-    path.write_text(stage_urdf(radius, shape, free=free), encoding="utf-8")
+    path.write_text(stage_urdf(radius, shape, free=free, xyz=xyz), encoding="utf-8")
     return gs.morphs.URDF(file=str(path), pos=position, fixed=not free, **options)
 
 
@@ -307,6 +324,45 @@ def surface_overlap(
     return max(0.0, highest)
 
 
+@dataclass
+class BenchScene:
+    """Live backend resources valid inside a solver's scene context."""
+
+    scene: Any
+    stage: Any
+    camera: Any
+    rest: np.ndarray
+    sample_positions: Callable[[], np.ndarray]
+    sample_contacts: Callable[[], tuple[np.ndarray, np.ndarray]]
+    start: tuple[float, float, float]
+    metadata: dict
+
+    def run(self, **trajectory_options: Any) -> dict:
+        """Capture the offline trajectory using this scene."""
+        state = run_stage(
+            self.scene,
+            self.stage,
+            self.camera,
+            rest=self.rest,
+            sample_positions=self.sample_positions,
+            sample_contacts=self.sample_contacts,
+            start=self.start,
+            **trajectory_options,
+        )
+        return {**state, **self.metadata}
+
+
+def configure_slides(stage: Any, axes: str) -> list[int]:
+    """Configure the same servo gains for all active translation axes."""
+    dofs = [stage.get_joint(f"slide_{axis}").dofs_idx_local[0] for axis in axes]
+    stage.set_dofs_kp([STAGE_KP] * len(dofs), dofs)
+    stage.set_dofs_kv([STAGE_KV] * len(dofs), dofs)
+    stage.set_dofs_force_range(
+        [-STAGE_MAX_FORCE_N] * len(dofs), [STAGE_MAX_FORCE_N] * len(dofs), dofs
+    )
+    return dofs
+
+
 def run_stage(
     scene: Any,
     stage: Any,
@@ -335,14 +391,7 @@ def run_stage(
         previous = np.zeros(6)
     else:
         assert depth_m is not None
-        dofs = [
-            stage.get_joint(name).dofs_idx_local[0] for name in ("slide_x", "slide_z")
-        ]
-        stage.set_dofs_kp([STAGE_KP] * 2, dofs)
-        stage.set_dofs_kv([STAGE_KV] * 2, dofs)
-        stage.set_dofs_force_range(
-            [-STAGE_MAX_FORCE_N] * 2, [STAGE_MAX_FORCE_N] * 2, dofs
-        )
+        dofs = configure_slides(stage, "xz")
     frames, centers, targets, velocities, frame_steps = [], [], [], [], []
     points, forces, offsets, images = [], [], [0], []
     for step in range(steps + 1):

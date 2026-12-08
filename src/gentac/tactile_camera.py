@@ -553,6 +553,16 @@ def render_tactile(
     marker_rest: NDArray | None = None,
 ) -> tuple[dict[str, NDArray], dict]:
     """Render RGB and aligned geometry, using marker_rest to place ink in the texture."""
+    renderer = prepare_tactile(
+        rest, faces, markers[0] if marker_rest is None else marker_rest, camera
+    )
+    return renderer(surface, markers, 0)
+
+
+def prepare_tactile(
+    rest: NDArray, faces: NDArray, marker_rest: NDArray, camera: CameraSpec
+) -> Callable[[NDArray, NDArray, int], tuple[dict[str, NDArray], dict]]:
+    """Cache rest UVs, texture and camera rays for successive frame batches."""
     vertices, triangles = np.unique(
         faces[contact_face_mask(rest, faces)], return_inverse=True
     )
@@ -575,8 +585,11 @@ def render_tactile(
         for edge_light in camera.edge_lights:
             edge_light.frame(material_span, camera.plate.thickness_m)
     material_uv = (material_xy - material_low) / material_span
-    marker_rest = markers[0] if marker_rest is None else marker_rest
-    if marker_rest.shape != markers.shape[1:] or not np.isfinite(marker_rest).all():
+    if (
+        marker_rest.ndim != 2
+        or marker_rest.shape[1] != 3
+        or not np.isfinite(marker_rest).all()
+    ):
         raise ValueError("Rest marker positions must match the marker tracks")
     marker_xy = (
         marker_rest[:0, :2]
@@ -634,241 +647,259 @@ def render_tactile(
         else background(camera.profile, width, height)
     )
     pixels = np.stack((px / width, py / height), axis=-1)
-    rgb_frames, depth_frames, normals_frames = [], [], []
-    shading_frames = []
-    overlap_frames = []
-    for index_frame, frame in enumerate(surface[:, vertices]):
-        z = frame[:, 2] - camera_z
-        if np.any(z <= 0):
-            raise ValueError("The contact surface crosses the tactile camera plane")
-        if physical and frame[:, 2].min() <= (
-            0.0
-            if camera.plate
-            else max(led.position_m[2] for led in camera.leds) + camera.led_radius_m
-        ):
-            raise ValueError("Surface intersects the LED layer")
-        projected = focal * project_xy(frame) + principal
-        sample, interpolate, overlap = _project_surface(projected, triangles, z, px, py)
-        if overlap:
-            overlap_frames.append(index_frame)
-        valid = sample >= 0
-        inv_depth = interpolate(1 / z)
-        depth = 1 / inv_depth
-        face_xyz = frame[triangles]
-        normals = np.cross(
-            face_xyz[:, 2] - face_xyz[:, 0], face_xyz[:, 1] - face_xyz[:, 0]
-        )
-        surface_normals = np.zeros_like(frame)
-        np.add.at(surface_normals, triangles.ravel(), np.repeat(normals, 3, axis=0))
-        if physical:
-            ray = refracted[valid]
-            xyz, distance, uv, vertex_n, smooth = _refracted_samples(
-                frame,
-                triangles,
-                sample[valid],
-                normals,
-                surface_normals,
-                material_uv,
-                origins[valid],
-                ray,
+
+    def render(
+        surface: NDArray, markers: NDArray, first_frame: int
+    ) -> tuple[dict[str, NDArray], dict]:
+        if markers.shape != (len(surface), *marker_rest.shape):
+            raise ValueError("Rest marker positions must match the marker tracks")
+        rgb_frames, depth_frames, normals_frames = [], [], []
+        shading_frames = []
+        overlap_frames = []
+        for index_frame, frame in enumerate(surface[:, vertices], start=first_frame):
+            z = frame[:, 2] - camera_z
+            if np.any(z <= 0):
+                raise ValueError("The contact surface crosses the tactile camera plane")
+            if physical and frame[:, 2].min() <= (
+                0.0
+                if camera.plate
+                else max(led.position_m[2] for led in camera.leds) + camera.led_radius_m
+            ):
+                raise ValueError("Surface intersects the LED layer")
+            projected = focal * project_xy(frame) + principal
+            sample, interpolate, overlap = _project_surface(
+                projected, triangles, z, px, py
             )
-            depth[valid] = xyz[:, 2] - camera_z
-            if camera.profile == "raster":
-                shading = direct_light(
-                    camera,
+            if overlap:
+                overlap_frames.append(index_frame)
+            valid = sample >= 0
+            inv_depth = interpolate(1 / z)
+            depth = 1 / inv_depth
+            face_xyz = frame[triangles]
+            normals = np.cross(
+                face_xyz[:, 2] - face_xyz[:, 0], face_xyz[:, 1] - face_xyz[:, 0]
+            )
+            surface_normals = np.zeros_like(frame)
+            np.add.at(surface_normals, triangles.ravel(), np.repeat(normals, 3, axis=0))
+            if physical:
+                ray = refracted[valid]
+                xyz, distance, uv, vertex_n, smooth = _refracted_samples(
                     frame,
                     triangles,
-                    xyz,
-                    smooth,
-                    -ray,
-                    distance,
-                    power[valid],
-                    material_span,
+                    sample[valid],
+                    normals,
+                    surface_normals,
+                    material_uv,
+                    origins[valid],
+                    ray,
+                )
+                depth[valid] = xyz[:, 2] - camera_z
+                if camera.profile == "raster":
+                    shading = direct_light(
+                        camera,
+                        frame,
+                        triangles,
+                        xyz,
+                        smooth,
+                        -ray,
+                        distance,
+                        power[valid],
+                        material_span,
+                    )
+                    shaded = _sample_texture(texture, uv) * shading
+                else:
+                    shaded = trace(
+                        camera,
+                        frame,
+                        triangles,
+                        vertex_n,
+                        material_uv,
+                        texture,
+                        focal,
+                        material_span,
+                    )[valid]
+                shaded = shaded * camera.exposure
+            else:
+                smooth = np.stack(
+                    [interpolate(n / z) for n in surface_normals.T], axis=-1
+                )
+                smooth = _unit_vectors(smooth[valid])
+                if flat is not None:
+                    change = optical_delta(camera.profile, pixels[valid], smooth)
+                    shading = (flat[valid] + change) / 255.0
+                else:
+                    diffuse = np.clip(smooth @ directions.T, 0, 1)
+                    shading = (
+                        camera.ambient_rgb + (diffuse @ light_rgb) * camera.diffuse_rgb
+                    )
+                    if any(camera.specular_rgb):
+                        specular = np.zeros_like(diffuse)
+                        view = view_vectors[valid]
+                        for index, direction in enumerate(directions):
+                            halfway = _unit_vectors(view + direction)
+                            alignment = np.einsum("ij,ij->i", smooth, halfway)
+                            specular[:, index] = np.where(
+                                diffuse[:, index] > 0,
+                                np.clip(alignment, 0, 1) ** camera.shininess,
+                                0,
+                            )
+                        shading += (specular @ light_rgb) * camera.specular_rgb
+                    if camera.leds:
+                        view = view_vectors[valid]
+                        # Back-project the visible point using axial depth rather than
+                        # range along the ray. Lights stay in the sensor frame.
+                        xyz = view * (depth[valid] / view[:, 2])[:, None]
+                        xyz[:, 2] += camera_z
+                        for led in camera.leds:
+                            ray = np.asarray(led.position_m) - xyz
+                            range2 = np.einsum("ij,ij->i", ray, ray)
+                            light = _unit_vectors(ray)
+                            cosine = -(light @ led.axis)
+                            flux = np.where(
+                                cosine > 0, np.maximum(cosine, 0) ** led.order, 0
+                            )
+                            flux *= 0.01**2 / np.maximum(range2, 1e-12)
+                            incident = np.maximum(
+                                0, np.einsum("ij,ij->i", smooth, light)
+                            )
+                            half = _unit_vectors(view + light)
+                            highlight = (
+                                np.maximum(0, np.einsum("ij,ij->i", smooth, half))
+                                ** camera.shininess
+                            )
+                            brdf = (
+                                camera.diffuse_rgb
+                                + highlight[:, None] * camera.specular_rgb
+                            )
+                            shading += (flux * incident)[:, None] * led.rgb * brdf
+                uv = (
+                    np.stack(
+                        [interpolate(coord / z)[valid] for coord in material_uv.T],
+                        axis=-1,
+                    )
+                    / inv_depth[valid, None]
                 )
                 shaded = _sample_texture(texture, uv) * shading
-            else:
-                shaded = trace(
-                    camera,
-                    frame,
-                    triangles,
-                    vertex_n,
-                    material_uv,
-                    texture,
-                    focal,
-                    material_span,
-                )[valid]
-            shaded = shaded * camera.exposure
-        else:
-            smooth = np.stack([interpolate(n / z) for n in surface_normals.T], axis=-1)
-            smooth = _unit_vectors(smooth[valid])
-            if flat is not None:
-                change = optical_delta(camera.profile, pixels[valid], smooth)
-                shading = (flat[valid] + change) / 255.0
-            else:
-                diffuse = np.clip(smooth @ directions.T, 0, 1)
-                shading = (
-                    camera.ambient_rgb + (diffuse @ light_rgb) * camera.diffuse_rgb
-                )
-                if any(camera.specular_rgb):
-                    specular = np.zeros_like(diffuse)
-                    view = view_vectors[valid]
-                    for index, direction in enumerate(directions):
-                        halfway = _unit_vectors(view + direction)
-                        alignment = np.einsum("ij,ij->i", smooth, halfway)
-                        specular[:, index] = np.where(
-                            diffuse[:, index] > 0,
-                            np.clip(alignment, 0, 1) ** camera.shininess,
-                            0,
-                        )
-                    shading += (specular @ light_rgb) * camera.specular_rgb
-                if camera.leds:
-                    view = view_vectors[valid]
-                    # Back-project the visible point using axial depth rather than
-                    # range along the ray. Lights stay in the sensor frame.
-                    xyz = view * (depth[valid] / view[:, 2])[:, None]
-                    xyz[:, 2] += camera_z
-                    for led in camera.leds:
-                        ray = np.asarray(led.position_m) - xyz
-                        range2 = np.einsum("ij,ij->i", ray, ray)
-                        light = _unit_vectors(ray)
-                        cosine = -(light @ led.axis)
-                        flux = np.where(
-                            cosine > 0, np.maximum(cosine, 0) ** led.order, 0
-                        )
-                        flux *= 0.01**2 / np.maximum(range2, 1e-12)
-                        incident = np.maximum(0, np.einsum("ij,ij->i", smooth, light))
-                        half = _unit_vectors(view + light)
-                        highlight = (
-                            np.maximum(0, np.einsum("ij,ij->i", smooth, half))
-                            ** camera.shininess
-                        )
-                        brdf = (
-                            camera.diffuse_rgb
-                            + highlight[:, None] * camera.specular_rgb
-                        )
-                        shading += (flux * incident)[:, None] * led.rgb * brdf
-            uv = (
-                np.stack(
-                    [interpolate(coord / z)[valid] for coord in material_uv.T], axis=-1
-                )
-                / inv_depth[valid, None]
-            )
-            shaded = _sample_texture(texture, uv) * shading
-        # Blur after material modulation, in camera space. Keep invalid depth
-        # pixels black and do not introduce stationary dots in the flat field.
-        signal = np.zeros((height, width, 3), dtype=np.float32)
-        signal[valid] = shaded
-        if camera.blur_sigma_px:
-            from scipy.ndimage import gaussian_filter
+            # Blur after material modulation, in camera space. Keep invalid depth
+            # pixels black and do not introduce stationary dots in the flat field.
+            signal = np.zeros((height, width, 3), dtype=np.float32)
+            signal[valid] = shaded
+            if camera.blur_sigma_px:
+                from scipy.ndimage import gaussian_filter
 
-            signal = gaussian_filter(
-                signal, (camera.blur_sigma_px, camera.blur_sigma_px, 0)
-            )
-            signal[~valid] = 0
-        normal_image = np.full((height, width, 3), np.nan, dtype=np.float32)
-        normal_image[valid] = _unit_vectors(normals)[sample[valid]]
-        smooth_image = np.full_like(normal_image, np.nan)
-        smooth_image[valid] = smooth
+                signal = gaussian_filter(
+                    signal, (camera.blur_sigma_px, camera.blur_sigma_px, 0)
+                )
+                signal[~valid] = 0
+            normal_image = np.full((height, width, 3), np.nan, dtype=np.float32)
+            normal_image[valid] = _unit_vectors(normals)[sample[valid]]
+            smooth_image = np.full_like(normal_image, np.nan)
+            smooth_image[valid] = smooth
+            if grid is not None:
+                signal = resample(signal, grid, linear=True)
+                depth = resample(depth, grid)
+                normal_image = resample(normal_image, grid)
+                smooth_image = resample(smooth_image, grid)
+                valid = np.isfinite(depth)
+            if physical:
+                signal = readout(signal, valid, camera, index_frame)
+            if camera.mirror_y:
+                # Unfold a single planar reflection into a virtual camera. Only
+                # image indexing changes; normal components stay in sensor axes.
+                signal, depth = signal[::-1], depth[::-1]
+                normal_image, smooth_image = normal_image[::-1], smooth_image[::-1]
+            rgb_frames.append(np.rint(np.clip(signal, 0, 1) * 255).astype(np.uint8))
+            depth_frames.append(depth.astype(np.float32))
+            normals_frames.append(normal_image)
+            shading_frames.append(smooth_image)
+
+        marker_xy = project_xy(markers)
         if grid is not None:
-            signal = resample(signal, grid, linear=True)
-            depth = resample(depth, grid)
-            normal_image = resample(normal_image, grid)
-            smooth_image = resample(smooth_image, grid)
-            valid = np.isfinite(depth)
-        if physical:
-            signal = readout(signal, valid, camera, index_frame)
+            marker_xy = distort(marker_xy, camera.radial_k1, camera.radial_k2)
+        marker_uv = focal * marker_xy + principal
         if camera.mirror_y:
-            # Unfold a single planar reflection into a virtual camera. Only
-            # image indexing changes; normal components stay in sensor axes.
-            signal, depth = signal[::-1], depth[::-1]
-            normal_image, smooth_image = normal_image[::-1], smooth_image[::-1]
-        rgb_frames.append(np.rint(np.clip(signal, 0, 1) * 255).astype(np.uint8))
-        depth_frames.append(depth.astype(np.float32))
-        normals_frames.append(normal_image)
-        shading_frames.append(smooth_image)
-
-    marker_xy = project_xy(markers)
-    if grid is not None:
-        marker_xy = distort(marker_xy, camera.radial_k1, camera.radial_k2)
-    marker_uv = focal * marker_xy + principal
-    if camera.mirror_y:
-        # Pixel centers are at half-integer coordinates.
-        marker_uv[..., 1] = height - marker_uv[..., 1]
-    depth = np.stack(depth_frames)
-    settings = asdict(camera)
-    if not camera.plate or camera.profile != "raster":
-        settings.pop("edge_sample_pitch_m")
-        settings.pop("edge_samples_wh")
-    if not camera.plate:
-        settings.pop("plate")
-        settings.pop("edge_lights")
-    if physical:
-        for unused in ("ambient_rgb", "specular_rgb", "shininess", "lights"):
-            settings.pop(unused)
-    if flat is not None:
-        for unused in (
-            "ambient_rgb",
-            "diffuse_rgb",
-            "specular_rgb",
-            "shininess",
-            "lights",
-            "leds",
-        ):
-            settings.pop(unused)
-    settings["texture_path"] = str(camera.texture_path) if camera.texture_path else None
-    return (
-        {
-            "tactile_rgb": np.stack(rgb_frames),
-            "tactile_depth_m": depth,
-            "tactile_depth_delta_m": depth - depth[0],
-            "tactile_shading_normal": np.stack(shading_frames),
-            "tactile_normal": np.stack(normals_frames),
-            "tactile_marker_uv_px": marker_uv,
-            "tactile_marker_disp_px": marker_uv - marker_uv[0],
-        },
-        {
-            "model": (
-                "Mitsuba volpath"
-                if camera.profile == "pathtrace"
-                else "refractive raster, direct quadrature"
-            )
-            + ", side-coupled rectangles, acrylic, silicone and GGX"
-            if camera.plate
-            else "Mitsuba volpath, dielectric window, scattering medium, disk LEDs and GGX"
-            if camera.profile == "pathtrace"
-            else "refractive raster, direct cosine LEDs, shadow rays and GGX"
-            if physical
-            else "pinhole, textured Lambertian diffuse and Blinn-Phong specular"
-            if flat is None
-            else f"pinhole, {camera.profile} flat field and position-dependent normal response",
-            "profile": camera.profile,
-            "calibration_revision": REVISION if flat is not None else None,
-            "image_size_px": [width, height],
-            "focal_length_px": float(focal),
-            "principal_point_px": principal.tolist(),
-            "position_m": [0.0, 0.0, camera_z],
-            "axes": {
-                "right": "+X",
-                "down": "-Y" if camera.mirror_y else "+Y",
-                "forward": "+Z",
+            # Pixel centers are at half-integer coordinates.
+            marker_uv[..., 1] = height - marker_uv[..., 1]
+        depth = np.stack(depth_frames)
+        settings = asdict(camera)
+        if not camera.plate or camera.profile != "raster":
+            settings.pop("edge_sample_pitch_m")
+            settings.pop("edge_samples_wh")
+        if not camera.plate:
+            settings.pop("plate")
+            settings.pop("edge_lights")
+        if physical:
+            for unused in ("ambient_rgb", "specular_rgb", "shininess", "lights"):
+                settings.pop(unused)
+        if flat is not None:
+            for unused in (
+                "ambient_rgb",
+                "diffuse_rgb",
+                "specular_rgb",
+                "shininess",
+                "lights",
+                "leds",
+            ):
+                settings.pop(unused)
+        settings["texture_path"] = (
+            str(camera.texture_path) if camera.texture_path else None
+        )
+        return (
+            {
+                "tactile_rgb": np.stack(rgb_frames),
+                "tactile_depth_m": depth,
+                "tactile_depth_delta_m": depth - depth[0],
+                "tactile_shading_normal": np.stack(shading_frames),
+                "tactile_normal": np.stack(normals_frames),
+                "tactile_marker_uv_px": marker_uv,
+                "tactile_marker_disp_px": marker_uv - marker_uv[0],
             },
-            "marker_diameter_m": camera.marker_diameter_m,
-            "settings": settings,
-            **(
-                {
-                    "edge_grids_wh": {
-                        led.edge: camera.edge_grid(led) for led in camera.edge_lights
+            {
+                "model": (
+                    "Mitsuba volpath"
+                    if camera.profile == "pathtrace"
+                    else "refractive raster, direct quadrature"
+                )
+                + ", side-coupled rectangles, acrylic, silicone and GGX"
+                if camera.plate
+                else "Mitsuba volpath, dielectric window, scattering medium, disk LEDs and GGX"
+                if camera.profile == "pathtrace"
+                else "refractive raster, direct cosine LEDs, shadow rays and GGX"
+                if physical
+                else "pinhole, textured Lambertian diffuse and Blinn-Phong specular"
+                if flat is None
+                else f"pinhole, {camera.profile} flat field and position-dependent normal response",
+                "profile": camera.profile,
+                "calibration_revision": REVISION if flat is not None else None,
+                "image_size_px": [width, height],
+                "focal_length_px": float(focal),
+                "principal_point_px": principal.tolist(),
+                "position_m": [0.0, 0.0, camera_z],
+                "axes": {
+                    "right": "+X",
+                    "down": "-Y" if camera.mirror_y else "+Y",
+                    "forward": "+Z",
+                },
+                "marker_diameter_m": camera.marker_diameter_m,
+                "settings": settings,
+                **(
+                    {
+                        "edge_grids_wh": {
+                            led.edge: camera.edge_grid(led)
+                            for led in camera.edge_lights
+                        }
                     }
-                }
-                if camera.plate and camera.profile == "raster"
-                else {}
-            ),
-            "z_buffer_frames": overlap_frames,
-            "texture_size_px": [texture.shape[1], texture.shape[0]],
-            "texture_bounds_m": [
-                material_low.tolist(),
-                (material_low + material_span).tolist(),
-            ],
-            **texture_metadata,
-        },
-    )
+                    if camera.plate and camera.profile == "raster"
+                    else {}
+                ),
+                "z_buffer_frames": overlap_frames,
+                "texture_size_px": [texture.shape[1], texture.shape[0]],
+                "texture_bounds_m": [
+                    material_low.tolist(),
+                    (material_low + material_span).tolist(),
+                ],
+                **texture_metadata,
+            },
+        )
+
+    return render

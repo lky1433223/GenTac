@@ -2,6 +2,18 @@
 
 基于 Genesis 1.4.6 的视触觉仿真。固定台架和 Franka 双指场景共用传感器定义和读数格式，可选择 FEM + SAP 或 MPM + Legacy。默认同步输出三维表面、深度、触觉 RGB、标记轨迹、三分量接触力图和六维力。
 
+## [实验入口与常用命令](examples/README.md)
+
+| 想做的事 | 入口 |
+| --- | --- |
+| 键盘移动压头、逐帧看图或用力反馈控制 | [在线台架](examples/README.md#在线台架) · `scripts/run_interactive.py`、`gentac.BenchEnv` |
+| 下压、滑动、释放、施力或扭转 | [固定台架](examples/README.md#固定台架) · `scripts/run_bench.py` |
+| 双指抓取、抬升、保持和释放 | [Franka 双指](examples/README.md#franka-双指) · `scripts/run_grasp.py` |
+| 比较 FEM 与 MPM，批量切换传感器和压头 | [批量实验](examples/README.md#批量实验) · `examples/run_experiments.py` |
+| 换材质、灯光或光追，复用已保存的形变 | [离线渲染](examples/README.md#离线渲染) · `scripts/render_tactile.py` |
+| 看单帧、补做同步视频、合成对照视频 | [画图与视频](examples/README.md#画图与视频) · `scripts/plot_indentation.py`、`scripts/render_review.py` |
+| 读取力图、六维力、标记和相机，或对比实拍 | [检查数据](examples/README.md#检查数据) · [实拍光学对照](#实拍光学对照) |
+
 ## 目录结构
 
 - `src/gentac/` 存放可导入的仿真、传感器定义和读数代码。
@@ -208,7 +220,7 @@ uv run --frozen python examples/run_experiments.py grasp --backend fem --sensor 
 uv run --frozen python scripts/render_review.py output/manifest.json --out output/review
 ```
 
-台架用 `--camera --release` 录制，同一章按 FEM、MPM 排列，采样步、时间、目标轨迹及力图尺寸须一致。`mode` 选 `press` 或 `slide`，`shape` 选 `sphere`、`box` 或 `cylinder`。抓取用 `grasp`，每章指定一个后端和一个含左右指的运行目录，片尾最多汇总十组。台架每章最多 80 个采样点，抓取最多 110 个。所有读数使用传感器原点作为力矩参考点。
+台架用 `--camera --release` 录制，同一章按 FEM、MPM 排列，采样步、时间、目标轨迹及力图尺寸须一致。`mode` 选 `press` 或 `slide`，`shape` 填该章实际使用的[压头名](#univtac-形状对照)。抓取用 `grasp`，每章指定一个后端和一个含左右指的运行目录，片尾最多汇总十组。台架每章最多 80 个采样点，抓取最多 110 个。所有读数使用传感器原点作为力矩参考点。
 
 输出为 `GenTac-review.mp4` 和记录时间及来源的 `index.json`。每个采样点至少展示一帧，部分阶段慢放，实际仿真时间见画面右上角。同一章上下两行按分量共用量程。力矩阵显示传感器 XYZ 分量（mN/格），六维力显示 N 和 N·mm。内相机差分以灰色表示无变化，显示相对首帧的三倍有符号 RGB 差值。
 
