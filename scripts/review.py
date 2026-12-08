@@ -6,6 +6,7 @@ from subprocess import CalledProcessError
 
 from gentac.dashboard import LAYOUTS, combine_videos, review
 from gentac.experiment import mapping, read_yaml
+from gentac.physics_views import PHYSICS_VIEWS
 from gentac.recording import destination
 
 
@@ -15,6 +16,7 @@ def main() -> None:
     p.add_argument("sources", type=Path, nargs="+")
     p.add_argument("--layout", choices=LAYOUTS)
     p.add_argument("--panels", nargs="+")
+    p.add_argument("--physics-view", choices=PHYSICS_VIEWS)
     p.add_argument("--renders", nargs="+")
     p.add_argument("--config", type=Path)
     p.add_argument("--fps", type=int)
@@ -49,7 +51,9 @@ def main() -> None:
             return
         options = (
             mapping(
-                read_yaml(a.config), {"layout", "panels", "renders", "fps"}, "review"
+                read_yaml(a.config),
+                {"layout", "panels", "renders", "fps", "physics_view"},
+                "review",
             )
             if a.config
             else {}
@@ -57,7 +61,7 @@ def main() -> None:
         options.update(
             {
                 k: getattr(a, k)
-                for k in ("layout", "panels", "renders", "fps")
+                for k in ("layout", "panels", "renders", "fps", "physics_view")
                 if getattr(a, k) is not None
             }
         )

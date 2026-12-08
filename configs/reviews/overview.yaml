@@ -1,3 +1,4 @@
 layout: overview
-panels: [scene, tactile, delta, physics, surface, marker, force, wrench]
+physics_view: volume
+panels: [scene, tactile, force, physics, marker, wrench]
 fps: 10

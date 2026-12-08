@@ -28,5 +28,14 @@ if __name__ == "__main__":
     )
     texture = ["--texture", args.texture] if args.texture else []
     run("scripts/render_tactile.py", out, "--renderer", "raster", *texture)
-    run("scripts/render_physics.py", out, "--type", "all")
+    run(
+        "scripts/render_physics.py",
+        out,
+        "--type",
+        "scene",
+        "physics",
+        "force",
+        "wrench",
+        "marker",
+    )
     run("scripts/review.py", out)

@@ -9,7 +9,7 @@ GenTac 用 Genesis 1.4.6 模拟固定台架和 Franka 双指接触。**先存物
 ```bash
 python scripts/sim_press.py --motion slide --out output/slide01
 python scripts/render_tactile.py output/slide01
-python scripts/render_physics.py output/slide01 --type scene physics force wrench
+python scripts/render_physics.py output/slide01
 python scripts/review.py output/slide01
 ```
 
@@ -74,7 +74,9 @@ uv run --frozen --extra pathtrace python scripts/render_tactile.py output/slide0
 python scripts/review.py output/slide01 --layout optics --renders raster pathtrace
 python scripts/render_tactile.py output/slide01 --optics configs/optics/preview.yaml --name preview
 python scripts/render_physics.py output/slide01 --type physics --view section --frame 5
-python scripts/render_physics.py output/slide01 --type all --out output/slide01/all-views
+python scripts/render_physics.py output/slide01 --type physics --view surface
+python scripts/render_physics.py output/slide01 --type debug
+python scripts/render_physics.py output/slide01 --debug contact bond --frame 5
 python scripts/review.py output/slide01 --panels scene tactile force physics --out output/slide01/reviews/custom.mp4
 ```
 
@@ -83,18 +85,19 @@ python scripts/review.py output/slide01 --panels scene tactile force physics --o
 | `render_physics.py --type` | 显示内容 |
 | --- | --- |
 | `scene` | 从存档几何、位姿和表面重建外部视角，旧存档有原生相机帧时优先使用原画面 |
-| `physics` | FEM 四面体边或 MPM 实际粒子，叠加接触物体，需 full |
-| `surface` | 变形网格与 Z 方向位移 |
+| `physics` | 默认 `--view volume` 显示 FEM 四面体或 MPM 粒子及接触物体。`--view surface` 显示凝胶表面与 Z 位移，`--view section` 显示中间剖面 |
 | `force` | Fz 热力图叠加 (Fx, Fy) 切向力箭头 |
 | `wrench` | 合力与力矩时间曲线 |
 | `marker` | 材料点位移 |
-| `contact` | 接触点及接触力 |
-| `trajectory` | 刚体运动轨迹 |
-| `bond` | 粘接面相对静止位置的偏移 |
+| `debug` | 按需导出原始接触点与受力（contact）、底面粘接偏移（bond）、刚体轨迹（trajectory） |
+
+默认或 `--type all` 只导出存档支持的常规视频。可用 `--type scene force` 单独选取。`--type debug` 只导出可用的调试项，`--debug contact bond` 只选其中两项。调试结果存入 `videos/debug/` 或 `figures/debug/`，指定 `--out` 时存入该目录下的 `debug/`。
+
+体网格和剖面需要 `recording.level: full`，表面视图支持 standard 存档。三种视图分别写入 `physics.mp4`、`physics-surface.mp4` 和 `physics-section.mp4`。原先的 `--type surface` 改用 `--type physics --view surface`。也可用 `--view top` 或 `--view side` 切换视角。
 
 `force` 与 Review 的同名面板共用一张图。蓝色表示负 Z（平板受压），橙色表示正 Z。箭头以网格中心为中点，向右为 +X，向上为 +Y，长度与每格 XY 合力大小成正比。顶部标注色阶上限和参考箭头对应的力（mN/格）。画面按整段记录的接触范围固定裁切，左右指共用量程。不同实验的量程可能不同。曲面传感器也使用传感器局部 XYZ 轴。
 
-可选多个类型，默认 `all` 输出当前存档支持的类型。三维视图可选 `--view perspective/top/side/section`（默认 perspective 为透视投影），剖面用于内部离散检查。`--frame` 是从 0 开始的样本索引。新存档的场景回放使用离线几何投影与着色，不调用 Genesis 原生相机，外观与原生光照会有差异。
+`--frame` 是从 0 开始的样本索引。新存档的场景回放使用离线几何投影与着色，不调用 Genesis 原生相机，外观与原生光照会有差异。
 
 ```bash
 python scripts/review.py output/slide01 --config configs/reviews/overview.yaml --out output/custom.mp4
@@ -103,7 +106,7 @@ python scripts/review.py output/mini output/gf225 --layout sensor
 python scripts/review.py output/slide01/videos/scene.mp4 output/slide01/renders/raster/tactile.mp4 --out output/pair.mp4
 ```
 
-Review 默认优先显示 raster，`--renders 名称` 选择其他结果。没有触觉图时自动略过相应面板，显式指定缺失面板会报错。差分视图 `delta` 使用相对初始帧的 RGB 变化放大三倍。多实验以第一组时间轴为准，取共同时间范围内的最近样本。独立视频默认为每秒播放 10 个样本，`--fps` 只调播放速度。直接拼接 MP4 时起点对齐，到最短视频结束。仍可用 `review.py manifest.json` 处理旧版章节清单。
+单次 Review 默认采用两行三列布局。上排依次为仿真场景、触觉 RGB、接触力矩阵，下排依次为体网格或粒子（Volume）、标记位移、六维力。用 `--physics-view surface` 或 YAML 的 `physics_view: surface` 更换物理面板。Review 默认优先显示 raster，`--renders 名称` 选择其他结果。没有触觉图时自动略过相应面板，显式指定缺失面板会报错。差分视图 `delta` 使用相对初始帧的 RGB 变化放大三倍。多实验以第一组时间轴为准，取共同时间范围内的最近样本。独立视频默认为每秒播放 10 个样本，`--fps` 只调播放速度。直接拼接 MP4 时起点对齐，到最短视频结束。仍可用 `review.py manifest.json` 处理旧版章节清单。
 
 ## 结果目录与兼容性
 

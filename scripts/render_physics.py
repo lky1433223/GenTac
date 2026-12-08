@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from gentac.media import export_views
+from gentac.physics_views import DEBUG_KINDS, DEFAULT_KINDS, PHYSICS_VIEWS
 
 
 def main() -> None:
@@ -14,24 +15,20 @@ def main() -> None:
         "--type",
         dest="kinds",
         nargs="+",
-        choices=(
-            "all",
-            "scene",
-            "physics",
-            "surface",
-            "force",
-            "wrench",
-            "marker",
-            "contact",
-            "trajectory",
-            "bond",
-        ),
-        default=["all"],
+        choices=(*DEFAULT_KINDS, "all", "debug"),
+        help="Default: all available regular videos. Use debug for all diagnostics.",
+    )
+    p.add_argument(
+        "--debug",
+        nargs="+",
+        choices=DEBUG_KINDS,
+        help="Export selected diagnostics under debug/",
     )
     p.add_argument(
         "--view",
-        choices=("perspective", "top", "side", "section"),
-        default="perspective",
+        choices=PHYSICS_VIEWS,
+        default="volume",
+        help="Physics representation or camera angle",
     )
     p.add_argument(
         "--frame",

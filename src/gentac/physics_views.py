@@ -26,6 +26,9 @@ GEL, STEEL, PLATE, HOUSING = (
     (99, 144, 174),
     (75, 88, 112),
 )
+DEFAULT_KINDS = ("scene", "physics", "force", "wrench", "marker")
+DEBUG_KINDS = ("contact", "bond", "trajectory")
+PHYSICS_VIEWS = ("volume", "surface", "section", "perspective", "top", "side")
 KIND_LABELS = {
     "scene": "External scene",
     "physics": "Solver discretization",
@@ -683,13 +686,14 @@ class PhysicsViews:
         report: dict,
         arrays: dict,
         fingers: dict[str, tuple[dict, dict]],
-        view: View = "perspective",
+        view: str = "volume",
     ):
-        if view not in ("perspective", "top", "side", "section"):
+        if view not in PHYSICS_VIEWS:
             raise ValueError(f"Unknown view {view!r}")
         self.report = report
         self.arrays = arrays
-        self.view = view
+        self.physics_kind = "surface" if view == "surface" else "physics"
+        self.view = "perspective" if view in ("volume", "surface") else view
         self.fingers = {
             side: _SensorView(metadata, data)
             for side, (metadata, data) in fingers.items()
@@ -816,13 +820,14 @@ class PhysicsViews:
     def available(self) -> list[str]:
         """List views supported by the archived fields."""
         kinds = []
-        for kind in KIND_LABELS:
+        for kind in (*DEFAULT_KINDS, *DEBUG_KINDS):
             if kind == "scene":
                 ready = self.camera is not None or self._scene_ready()
             elif kind == "trajectory":
                 ready = self.trajectory is not None
             else:
-                ready = all(sensor.available(kind) for sensor in self.local_views)
+                target = self.physics_kind if kind == "physics" else kind
+                ready = all(sensor.available(target) for sensor in self.local_views)
             if ready:
                 kinds.append(kind)
         return kinds
@@ -998,6 +1003,8 @@ class PhysicsViews:
             raise ValueError(f"{kind!r} view is unavailable in this archive")
         if not 0 <= index < len(self.time):
             raise IndexError(f"Frame {index} outside the archive")
+        if kind == "physics":
+            kind = self.physics_kind
         width = WIDTH if not self.fingers or kind in ("scene", "trajectory") else 1200
         image = Image.new("RGB", (width, HEIGHT), BG)
         draw = ImageDraw.Draw(image)

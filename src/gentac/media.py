@@ -80,42 +80,60 @@ def encode(
 
 def export_views(
     source: Path,
-    kinds: list[str],
+    kinds: list[str] | None = None,
     *,
-    view: str = "perspective",
+    view: str = "volume",
+    debug: list[str] | None = None,
     index: int | None = None,
     output: Path | None = None,
     fps: int = 10,
     overwrite: bool = False,
 ) -> list[Path]:
     """Export independent physics videos or stills without running a solver."""
-    from .physics_views import PhysicsViews
+    from .physics_views import DEBUG_KINDS, DEFAULT_KINDS, PhysicsViews
     from .progress import timed
     from .recording import Recording
 
-    capture = Recording.load(source, backend=bool({"physics", "all"} & set(kinds)))
+    requested = kinds or ([] if debug else ["all"])
+    if set(requested) - {*DEFAULT_KINDS, "all", "debug"}:
+        raise ValueError(
+            "Use --type physics --view surface for surface data or --debug for diagnostics."
+        )
+    if debug and set(debug) - set(DEBUG_KINDS):
+        raise ValueError(f"Unknown debug view. Choose from {DEBUG_KINDS}")
+    need_backend = view != "surface" and bool({"physics", "all"} & set(requested))
+    capture = Recording.load(source, backend=need_backend)
     views = PhysicsViews(capture.report, capture.arrays, capture.fingers, view=view)
     available = views.available()
-    if "all" in kinds:
-        kinds = available
-    missing = set(kinds) - set(available)
-    if missing:
+    selected = dict.fromkeys(
+        [k for k in requested if k not in ("all", "debug")] + (debug or [])
+    )
+    for group, members in (("all", DEFAULT_KINDS), ("debug", DEBUG_KINDS)):
+        if group in requested:
+            selected.update(dict.fromkeys(k for k in members if k in available))
+    missing = set(selected) - set(available)
+    if missing or not selected:
         raise ValueError(
-            f"Missing saved data for {sorted(missing)}. Available: {available}. Internal meshes/particles require recording.level=full."
+            f"Missing saved data for {sorted(missing) or requested}. Available: {available}. Internal meshes/particles require recording.level=full."
         )
     n = len(capture.arrays["step"])
     if index is not None and not 0 <= index < n:
         raise ValueError(f"Frame must be in [0,{n - 1}]")
     folder = output or source / ("figures" if index is not None else "videos")
-    names = {
-        kind: folder / (kind + (f"-{index:04d}.png" if index is not None else ".mp4"))
-        for kind in kinds
-    }
+    names = {}
+    suffix = f"-{index:04d}.png" if index is not None else ".mp4"
+    for kind in selected:
+        directory = folder / "debug" if kind in DEBUG_KINDS else folder
+        stem = kind
+        if kind == "physics" and view not in ("volume", "perspective"):
+            stem = f"physics-{view}"
+        names[kind] = directory / (stem + suffix)
     for path in names.values():
         check_output(path, overwrite)
     folder.mkdir(parents=True, exist_ok=True)
     with timed("Physics views", folder):
         for kind, path in names.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
             if index is not None:
                 views.frame(kind, index).save(path)
             else:

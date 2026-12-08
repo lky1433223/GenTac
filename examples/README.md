@@ -2,6 +2,8 @@
 
 在仓库根目录按 [README](../README.md) 安装后运行。每个示例都会执行真实仿真、光学计算、独立视频导出和综合展示。只想处理已有存档时使用 [scripts](../scripts)，不会重复仿真。
 
+每次完整仿真默认导出 5 个物理视频（scene、physics、force、wrench、marker），另有触觉视频和综合检查视频。物理视频和综合检查视频均默认使用 Volume。想观察表面时，在示例的物理渲染命令末尾加上 `"--view", "surface"`，在 Review 命令中加上 `"--physics-view", "surface"`。需要排查问题时，单独运行 `python scripts/render_physics.py 实验目录 --type debug`。
+
 每个示例直接调用 `scripts/` 下的命令。打开示例即可修改传感器、后端、动作和渲染参数。运行前会打印完整命令，加 `--dry-run` 只预览命令，不启动仿真或写入结果。例如 `python examples/02_sliding.py --dry-run`。
 
 | 命令 | 实验 |

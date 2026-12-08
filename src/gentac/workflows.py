@@ -27,6 +27,6 @@ def experiment(
     )
     simulate(task, settings, folder)
     render(folder, texture=texture)
-    export_views(folder, ["all"])
+    export_views(folder)
     review([folder])
     return folder

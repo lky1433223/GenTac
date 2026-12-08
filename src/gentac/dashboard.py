@@ -17,11 +17,9 @@ from .review import BACKENDS, BG, GOLD, MINT, PANEL, SENSORS, SOFT, TEXT, _fit, 
 DEFAULT_PANELS = (
     "scene",
     "tactile",
-    "delta",
-    "physics",
-    "surface",
-    "marker",
     "force",
+    "physics",
+    "marker",
     "wrench",
 )
 LAYOUTS = ("overview", "backend", "sensor", "optics")
@@ -51,10 +49,12 @@ def _streams(run: Recording, variant: str | None) -> tuple[str, dict]:
 
 
 class _Track:
-    def __init__(self, run: Recording, name: str | None):
+    def __init__(self, run: Recording, name: str | None, physics_view: str):
         self.run = run
         self.time = run.arrays["time_s"]
-        self.views = PhysicsViews(run.report, run.arrays, run.fingers)
+        self.views = PhysicsViews(
+            run.report, run.arrays, run.fingers, view=physics_view
+        )
         self.name, self.rgb = _streams(run, name)
         self.kinds = set(self.views.available())
         if len(self.rgb) == len(run.sensors()):
@@ -106,6 +106,7 @@ def review(
     layout: str = "overview",
     renders: list[str] | None = None,
     panels: list[str] | None = None,
+    physics_view: str = "volume",
     output: Path | None = None,
     fps: int = 10,
     overwrite: bool = False,
@@ -113,13 +114,16 @@ def review(
     """Compose frames directly, using nearest samples within the common time range."""
     if layout not in LAYOUTS or not sources:
         raise ValueError("Choose a valid comparison layout and at least one run")
+    need_backend = physics_view != "surface" and (
+        "physics" in panels if panels else layout != "optics"
+    )
     if layout == "optics":
         if len(sources) != 1 or not renders or len(renders) < 2:
             raise ValueError(
                 "Optics comparison takes one run and at least two --renders"
             )
-        run = Recording.load(sources[0], backend=bool(panels and "physics" in panels))
-        tracks = [_Track(run, name) for name in renders]
+        run = Recording.load(sources[0], backend=need_backend)
+        tracks = [_Track(run, name, physics_view) for name in renders]
     else:
         if renders and len(renders) > 1:
             raise ValueError("Use --layout optics for multiple renders")
@@ -127,8 +131,9 @@ def review(
             raise ValueError("A comparison requires multiple run directories")
         tracks = [
             _Track(
-                Recording.load(p, backend=not panels or "physics" in panels),
+                Recording.load(p, backend=need_backend),
                 renders[0] if renders else None,
+                physics_view,
             )
             for p in sources
         ]
@@ -149,7 +154,9 @@ def review(
         raise ValueError(
             f"Choose available panels: {sorted(shared)}. Generate tactile data first for RGB."
         )
-    cols = min(len(panels), 4 if len(tracks) == 1 else 5)
+    cols = min(
+        len(panels), (3 if len(panels) in (5, 6) else 4) if len(tracks) == 1 else 5
+    )
     rows = math.ceil(len(panels) / cols)
     width = 1920 if cols >= 3 else 1440
     cell = (width - 40) // cols

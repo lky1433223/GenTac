@@ -29,7 +29,16 @@ if __name__ == "__main__":
             out,
         )
         run("scripts/render_tactile.py", out, "--renderer", "raster")
-        run("scripts/render_physics.py", out, "--type", "all")
+        run(
+            "scripts/render_physics.py",
+            out,
+            "--type",
+            "scene",
+            "physics",
+            "force",
+            "wrench",
+            "marker",
+        )
         run("scripts/review.py", out)
 
     run("scripts/review.py", *runs, "--layout", "sensor", "--out", root / "sensors.mp4")
