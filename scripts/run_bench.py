@@ -50,6 +50,13 @@ def main() -> None:
         type=float,
         help="SAP only (FEM)",
     )
+    parser.add_argument(
+        "--refine-levels",
+        type=int,
+        help="Local subdivision passes along the tool path (FEM mesh or MPM readout, 0 disables)",
+    )
+    parser.add_argument("--particle-mm", type=float, help="MPM particle spacing in mm")
+    parser.add_argument("--grid-mm", type=float, help="MPM background cell size in mm")
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--save-every", type=int, default=5)
     parser.add_argument("--out", type=Path)
@@ -144,6 +151,11 @@ def main() -> None:
             steps=args.steps,
             save_every=args.save_every,
             radius_m=args.radius_mm / 1_000,
+            refine_levels=args.refine_levels,
+            particle_spacing_m=None
+            if args.particle_mm is None
+            else args.particle_mm / 1000,
+            grid_spacing_m=None if args.grid_mm is None else args.grid_mm / 1000,
             hydroelastic_modulus_pa=args.hydroelastic_modulus_pa,
             overwrite=args.overwrite,
             capture_camera=args.camera or args.video,

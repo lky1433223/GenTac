@@ -22,15 +22,25 @@ def _sphere_images(sensor, renderer, shape, centers, radii, radius, pitch, spp):
     height, width = shape
     camera = camera_for(sensor, renderer, spp=spp)
     plane = camera.interface_z_m
-    focal = (camera.standoff_m + plane + (z - plane) / camera.ior) / pitch
+    plate = camera.plate
+    inside = (
+        z / camera.ior + plate.thickness_m / plate.ior
+        if plate
+        else (z - plane) / camera.ior
+    )
+    focal = (camera.standoff_m + plane + inside) / pitch
     camera = replace(camera, width_px=width, height_px=height, focal_length_px=focal)
+    slopes = (centers + 0.5 - [width / 2, height / 2]) / focal
+    if camera.mirror_y:
+        slopes[:, 1] *= -1
     origin, direction, _ = rays(
-        (centers + 0.5 - [width / 2, height / 2]) / focal,
+        slopes,
         -camera.standoff_m,
         plane,
         camera.ior,
+        plate,
     )
-    contact = origin + direction * ((z - plane) / direction[:, 2:3])
+    contact = origin + direction * ((z - origin[:, 2:3]) / direction[:, 2:3])
     nx, ny = np.ceil(np.array([w, h]) / (pitch * 6)).astype(int) + 1
     x, y = np.meshgrid(np.linspace(-w / 2, w / 2, nx), np.linspace(-h / 2, h / 2, ny))
     rest = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, z)))

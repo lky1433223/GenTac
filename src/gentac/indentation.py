@@ -24,7 +24,7 @@ from .force_control import ForceControl, summarize_loads
 from .indenters import PRIMITIVES, tool_mesh
 from .markers import bind_markers, bind_surface_markers, contact_face_mask
 from .presets import get_sensor
-from .sensor import GelSpec, HousingSpec, MarkerGrid
+from .sensor import ContactPatch, GelSpec, HousingSpec, MarkerGrid
 from .tactile_camera import CameraSpec, render_tactile
 
 DEFAULT_RADIUS_M = 0.003
@@ -46,6 +46,9 @@ def run(
     markers: MarkerGrid | None = None,
     radius_m: float = DEFAULT_RADIUS_M,
     hydroelastic_modulus_pa: float | None = None,
+    refine_levels: int | None = None,
+    particle_spacing_m: float | None = None,
+    grid_spacing_m: float | None = None,
     overwrite: bool = False,
     capture_camera: bool = False,
     housing: HousingSpec | None = None,
@@ -67,10 +70,28 @@ def run(
     housing = housing or preset.housing
     if isinstance(tactile_camera, bool):
         tactile_camera = preset.camera if tactile_camera else None
+    if (
+        tactile_camera
+        and tactile_camera.profile in ("raster", "pathtrace")
+        and tactile_camera.plate != housing.plate
+    ):
+        raise ValueError("Physical and optical support plates must match")
     if backend not in BACKENDS:
         raise ValueError(f"Unknown backend {backend!r}")
     if backend == "mpm" and hydroelastic_modulus_pa is not None:
         raise ValueError("Hydroelastic modulus is specific to FEM + SAP")
+    if backend == "fem" and (
+        particle_spacing_m is not None or grid_spacing_m is not None
+    ):
+        raise ValueError("Particle spacing and grid spacing require the MPM backend")
+    if refine_levels is None:
+        refine_levels = 2 if sensor == "gelsight_mini" else 0
+    x, y = offset_m
+    patch = ContactPatch(
+        (min(x, x + slide_m) - radius_m, y - radius_m),
+        (max(x, x + slide_m) + radius_m, y + radius_m),
+        refine_levels,
+    )
     if output.exists() and not overwrite:
         raise FileExistsError(
             f"{output} already exists. Choose a new directory or pass --overwrite."
@@ -101,10 +122,14 @@ def run(
         steps=steps,
         save_every=save_every,
         radius_m=radius_m,
+        patch=patch,
         **(
             {"hydroelastic_modulus_pa": hydroelastic_modulus_pa}
             if backend == "fem"
-            else {}
+            else {
+                "particle_spacing_m": particle_spacing_m,
+                "grid_spacing_m": grid_spacing_m,
+            }
         ),
         capture_camera=capture_camera,
         housing=housing,
@@ -131,6 +156,8 @@ def run(
             "source": "Genesis 1.4.6 rigid-FEM SAP gamma on gel / last substep duration",
             "substep_s": STEP_S / SUBSTEPS,
             "sap_iterations": SAP_ITERATIONS,
+            "tetrahedra": len(state["tets"]),
+            "volume_vertices": len(rest),
         }
     else:
         faces = state["surface_faces"]
@@ -179,6 +206,22 @@ def run(
     mesh = tool_mesh(shape, radius) if shape not in PRIMITIVES else None
     tool_size = mesh.extents.tolist() if mesh is not None else [2 * radius] * 3
     report = {
+        "refinement": {
+            **asdict(patch),
+            "target": "FEM boundary before tetrahedralization"
+            if backend == "fem"
+            else "MPM material surface readout",
+            "top_vertices": len(contact_face),
+            "patch_vertices": int(
+                np.sum(
+                    np.all(
+                        (surface_rest[contact_face, :2] >= patch.lower_m)
+                        & (surface_rest[contact_face, :2] <= patch.upper_m),
+                        axis=1,
+                    )
+                )
+            ),
+        },
         "surface_diagnostics": {
             "max_nonpositive_xy_faces": int(folds.max()),
             "final_marker_displacement_m": float(
@@ -205,6 +248,8 @@ def run(
             "rotation_wxyz": [1.0, 0.0, 0.0, 0.0],
         },
         "gel": asdict(gel),
+        "plate": housing.plate.metadata(gel) if housing.plate else None,
+        "bond_target": "plate" if housing.plate else "housing",
         "housing": {
             "size_m": state["housing_size_m"].tolist(),
             "center_m": state["housing_center_m"].tolist(),
@@ -341,6 +386,24 @@ def _save_run(
     output: Path, arrays: dict, report: dict, camera: CameraSpec | None, overwrite: bool
 ) -> dict:
     gel = report.get("gel", {})
+    if camera and camera.profile in ("raster", "pathtrace") and "plate" in report:
+        recorded = report["plate"]
+        if bool(recorded) != bool(camera.plate) or (
+            recorded and recorded["thickness_m"] != camera.plate.thickness_m
+        ):
+            raise ValueError("Optical support plate must match the saved geometry")
+    if report.get("plate"):
+        # Measure the recorded bond in the current plate frame. Do not snap
+        # reconstructed particles or time-staggered link constraints to the plate.
+        rest = arrays["surface_rest_m"]
+        bottom = np.isclose(rest[:, 2], 0.0, atol=1e-8)
+        if not bottom.any():
+            raise ValueError("The plate requires a bonded gel surface at z=0")
+        delta = arrays["surface_xyz_m"][:, bottom] - rest[bottom]
+        report.setdefault("surface_diagnostics", {}).update(
+            max_bond_displacement_m=float(np.linalg.norm(delta, axis=-1).max()),
+            max_bond_normal_error_m=float(np.abs(delta[..., 2]).max()),
+        )
     if gel.get("crown_m") and "contact_force_map_n" in arrays:
         arrays.update(
             surface_force_map(

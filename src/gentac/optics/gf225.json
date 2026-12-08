@@ -1,13 +1,12 @@
 {
   "profile":"raster", "width_px":480, "height_px":480, "standoff_m":0.024,
   "marker_diameter_m":0.0007, "marker_reflectance":0.10, "blur_sigma_px":0.85,
-  "interface_z_m":-0.009, "ior":1.42, "absorption_m_inv":5, "scattering_m_inv":3,
+  "mirror_y":true, "ior":1.42, "absorption_m_inv":5, "scattering_m_inv":3,
   "diffuse_rgb":[0.72,0.72,0.72], "roughness":0.52, "gloss":0.035,
-  "exposure":3.5, "gamma":2.2, "led_radius_m":0.0006,
-  "leds":[
-    {"position_m":[-0.014,0,-0.007],"axis":[0.014,0,0.009],"rgb":[1.1,0.04,0.04]},
-    {"position_m":[0,0.015,-0.007],"axis":[0,-0.015,0.009],"rgb":[0.04,1.1,0.04]},
-    {"position_m":[0.014,0,-0.007],"axis":[-0.014,0,0.009],"rgb":[0.04,0.04,1.1]},
-    {"position_m":[0,-0.015,-0.007],"axis":[0,0.015,0.009],"rgb":[0.34,0.34,0.34]}
+  "exposure":3.5, "gamma":2.2,
+  "edge_lights":[
+    {"edge":"-x","width_m":0.029,"height_m":0.003,"rgb":[1.1,0.04,0.04]},
+    {"edge":"+x","width_m":0.029,"height_m":0.003,"rgb":[0.04,0.04,1.1]},
+    {"edge":"-y","width_m":0.027,"height_m":0.003,"rgb":[0.04,1.1,0.04]}
   ]
 }

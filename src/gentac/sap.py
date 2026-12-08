@@ -11,15 +11,14 @@ from .bench import (
     GAP_M,
     RELEASE_GAP_M,
     STEP_S,
-    add_housing,
-    add_table,
+    add_backing,
     contact_height,
     run_stage,
     stage_morph,
     validate_bench,
 )
 from .force_control import ForceControl
-from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
+from .sensor import MINI_HOUSING, ContactPatch, GelSpec, HousingSpec, make_gel_mesh
 
 SUBSTEPS = 2
 SAP_ITERATIONS = 12
@@ -62,6 +61,7 @@ def simulate(
     offset_m: tuple[float, float] = (0.0, 0.0),
     release: bool = False,
     shape: str = "sphere",
+    patch: ContactPatch | None = None,
 ) -> dict[str, NDArray]:
     """Return a tool-press trajectory in the fixed sensor frame.
 
@@ -74,9 +74,7 @@ def simulate(
     if not np.isfinite(hydroelastic_modulus_pa) or hydroelastic_modulus_pa <= 0:
         raise ValueError("Hydroelastic modulus must be positive")
 
-    mesh = make_gel_mesh(spec)
-    housing_size = housing.size_m(spec)
-    housing_center = (0.0, housing.center_y_m, -housing_size[2] / 2)
+    mesh = make_gel_mesh(spec, patch)
     one_cell_volume = spec.volume_m3 / (spec.surface_grid - 1) ** 2
     if not gs._initialized:
         gs.init(backend=gs.cpu, precision="64", logging_level="warning")
@@ -114,16 +112,8 @@ def simulate(
             ),
         )
         try:
-            if capture_camera:
-                add_table(scene, housing_size, housing_center)
-            # The rigid backing transfers motion through the bond constraint.
-            # The backing is visual. Only the tool collides with the gel.
-            housing_body = add_housing(
-                scene,
-                housing_size,
-                housing_center,
-                Path(scratch),
-                tapered=housing.tapered,
+            backing, housing_size, housing_center = add_backing(
+                scene, spec, housing, Path(scratch), capture_camera
             )
             gel = scene.add_entity(
                 gs.morphs.Mesh(
@@ -183,7 +173,7 @@ def simulate(
             )
             if not bonded.size:
                 raise RuntimeError("The FEM mesh has no vertices on the bonded face")
-            gel.set_vertex_constraints(bonded, link=housing_body.base_link)
+            gel.set_vertex_constraints(bonded, link=backing.base_link)
 
             state = run_stage(
                 scene,

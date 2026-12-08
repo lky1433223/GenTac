@@ -8,7 +8,7 @@ import numpy as np
 
 from .force_control import HOLD, ForceControl
 from .indenters import PRIMITIVES, TOOLS, lower_samples, tool_mesh
-from .sensor import GelSpec, make_tapered_housing
+from .sensor import GelSpec, HousingSpec, make_tapered_housing
 
 STEP_S = 0.002
 GAP_M = 0.0001
@@ -189,6 +189,37 @@ def add_housing(
         surface=gs.surfaces.Default(color=color),
         name="sensor_housing",
     )
+
+
+def add_backing(
+    scene: Any,
+    gel: GelSpec,
+    housing: HousingSpec,
+    directory: Path,
+    capture_camera: bool,
+) -> tuple[Any, tuple, tuple]:
+    """Fix the housing and its optional rigid plate together in the world frame."""
+    import genesis as gs
+
+    size = housing.size_m(gel)
+    center = (0.0, housing.center_y_m, -housing.plate_depth_m - size[2] / 2)
+    if capture_camera:
+        add_table(scene, size, center)
+    body = add_housing(scene, size, center, directory, tapered=housing.tapered)
+    if housing.plate:
+        plate = housing.plate
+        body = scene.add_entity(
+            gs.morphs.Box(
+                size=plate.size_m(gel),
+                pos=(0.0, 0.0, -plate.thickness_m / 2),
+                fixed=True,
+                collision=False,
+            ),
+            material=gs.materials.Rigid(rho=plate.density_kg_m3),
+            surface=gs.surfaces.Default(color=(0.58, 0.76, 0.86, 1.0)),
+            name="acrylic_plate",
+        )
+    return body, size, center
 
 
 def add_table(

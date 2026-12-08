@@ -29,13 +29,13 @@ uv run --frozen python scripts/run_grasp.py --backend fem --sensor gelsight_mini
 | [xense_n1](https://www.xenserobotics.com/zh/product/367/detail/10) | 18 × 33 × 2–5 | 18 × 33 | 400 × 700 |
 | `lab_white` | 24 × 24 × 4 | 13 × 13 虚拟跟踪点，无印点 | 400 × 400 |
 
-GelSight Mini 与 GF225 均以 UniVTAC 内置 TacEx 的名义尺寸、标记行列数为参考，X 对应 length、Y 对应 width。GF225 的台架外壳为 28 × 32 × 24 mm，使用 24 mm 相机距离近似。这两款凝胶使用平板，标记边距、照明和材料参数未经标定。两者暂用 50 kPa 杨氏模量、0.45 泊松比、1000 kg/m³ 密度和 0.6 摩擦系数。程序不依赖本机的 UniVTAC 仓库。
+GelSight Mini 与 GF225 均以 UniVTAC 内置 TacEx 的名义尺寸、标记行列数为参考，X 对应 length、Y 对应 width。GF225 台架外壳为 28 × 32 × 21 mm，另有 3 mm 支撑板，展开光路后的虚拟相机距离粘接面 24 mm。这两款凝胶使用平板，标记边距、照明和材料参数未经标定。两者暂用 50 kPa 杨氏模量、0.45 泊松比、1000 kg/m³ 密度和 0.6 摩擦系数。程序不依赖本机的 UniVTAC 仓库。
 
-- `--backend fem` 使用四面体 FEM 和 SAP，底面顶点随外壳链接，表面直接取边界三角形。
-- `--backend mpm` 使用 MPM 粒子和 Legacy 耦合。台架通过弹簧将底层粒子绑定到固定外壳，表面顶点由静止时绑定的邻域粒子位移重建。两种后端均以静止三角面重心坐标连续跟踪标记。粒子间距、材料映射及子步时长见运行记录。MPM 网格接触区域可延伸到几何边界外，重建表面与刚体可能交叠。
+- `--backend fem` 使用四面体 FEM 和 SAP，底面顶点随粘接面运动，表面直接取边界三角形。
+- `--backend mpm` 使用 MPM 粒子和 Legacy 耦合。台架通过弹簧将底层粒子绑定到固定粘接面，表面顶点由静止时绑定的邻域粒子位移重建。两种后端均以静止三角面重心坐标连续跟踪标记。粒子间距、材料映射及子步时长见运行记录。MPM 网格接触区域可延伸到几何边界外，重建表面与刚体可能交叠。
 - 两后端共用目标轨迹，接触实现、离散方法和子步数不同。对照时还应核对实际压头轨迹与表面交叠，不能把全部差异归于材料本构。
 
-在 GF225 方块下压 0.3 mm、横拖 0.6 mm 后释放的 120 步实验中，FEM 和 MPM 的最大表面交叠估计分别为 0.136 mm 和 0.406 mm。两者卸载后均无接触力。交叠是压头理想几何与重建表面的差异，不能将目标行程直接当成凝胶形变量。
+在旧版 GF225 方块下压 0.3 mm、横拖 0.6 mm 后释放的 120 步实验中，FEM 和 MPM 的最大表面交叠估计分别为 0.136 mm 和 0.406 mm。两者卸载后均无接触力。交叠是压头理想几何与重建表面的差异，不能将目标行程直接当成凝胶形变量。
 
 ## 千觉夸克 N1
 
@@ -59,6 +59,26 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --st
 
 `--depth-mm` 控制压头的目标压入量，默认 0.5 mm。`--radius-mm` 和 `--hydroelastic-modulus-pa` 分别设置压头名义半径和仅 FEM 可用的 SAP 凝胶接触模量，默认 3 mm 和 2 MPa。`--steps` 和 `--save-every` 控制仿真与采样。每次运行写入独立的 `output/indent-*/`，可用 `--out` 指定目录，已有目录须显式加 `--overwrite` 才能复用。
 
+### 台架接触区细化
+
+`--refine-levels` 控制局部细分次数。GelSight Mini 的台架默认 2 级，其余型号默认 0 级。每级将选中三角形的三条边对半分，邻接面共用边上的新顶点。范围按压头初始偏移、名义半径及 X 向滑动终点的包围框在建场景前确定。力控时只覆盖初始压头范围，压头自由移动后不会自动重划网格。双指入口保持原设置。
+
+- **FEM** 在生成四面体前细化凝胶上表面，局部新增的顶点参与接触求解。远处和底面保留原始输入网格，四面体化仍可能插入额外顶点。
+- **MPM** 使用 `--particle-mm` 设置全体粒子的名义采样间距，用 `--grid-mm` 设置全局背景网格的单元边长。两者独立，Mini 缺省均为 0.65 mm。粒子更密会增加材料采样点，网格更细会改变动量交换、接触软化距离和稳定步长。`--refine-levels` 只加密 MPM 的表面读数，不能替代求解精度。建议粒子间距不大于网格边长，单独缩小网格时需检查失载和几何交叠。
+
+下面两条命令分别运行三级 FEM 和细化 MPM。复现旧版 Mini 网格时设置 `--refine-levels 0` 并省略两个 MPM 间距参数。
+
+```bash
+uv run --frozen python scripts/run_bench.py --sensor gelsight_mini --backend fem --refine-levels 3 --steps 40 --save-every 4 --slide-mm 0.6 --release
+uv run --frozen python scripts/run_bench.py --sensor gelsight_mini --backend mpm --particle-mm 0.45 --grid-mm 0.50 --refine-levels 2 --steps 40 --save-every 4 --slide-mm 0.6 --release
+```
+
+`run.json` 的 `refinement` 记录局部范围、细化对象、级数和表面点数，`contact` 记录 FEM 体顶点和四面体数量，或 MPM 粒子数量、两种间距和子步。相机分辨率、标记布局及力图分辨率均独立于网格。比较不同离散精度时，需同时查看实际压入、几何交叠和载荷。
+
+Mini 短程检查中，球头半径 3 mm、目标压入 0.5 mm、横移 0.6 mm、40 步含释放。FEM 在 0 / 2 / 3 级下最大交叠分别为 0.118 / 0.093 / 0.063 mm。MPM 从原始配置改为上例配置后，最大交叠从 0.282 降至 0.198 mm。另用 `--shape line --steps 24 --save-every 6 --offset-mm 1 -1 --slide-mm -0.6` 检查细条，FEM 从 0 级改为 3 级后边缘更清楚，但最大交叠从 0.245 增至 0.304 mm。以上是离散化对比，尚未验证实物接触精度。
+
+### 台架运动与读数
+
 默认 `--control position`，压头由固定基座上的 X/Z 滑动关节做位置控制。`--slide-mm 1` 会在压入并保持 Z 目标后沿 +X 横拖 1 mm，负值沿 −X，默认 0。接触载荷会影响关节的实际位置。滑台等效质量和控制增益是暂定值，记录在 `run.json`。`state.npz` 保存实际压头基准点 `indenter_center_m`、目标基准点 `indenter_target_center_m` 和实际速度 `indenter_velocity_m_s`。
 
 - `state.npz` 包含时序 `surface_xyz_m`、共享三角面索引 `surface_faces`、`marker_id`、`marker_xyz_m` 和 `marker_disp_m`。坐标均为传感器局部坐标，单位为米。标记用同一组重心权重跟踪表面材料点。
@@ -79,7 +99,7 @@ uv run --frozen python scripts/run_bench.py --control force --shape cylinder --f
 - `state.npz` 中 `command_wrench` 是质心处的下发命令。`applied_wrench` 包含自重，力矩为下发力矩加上从参考点指向当前质心的向量与总外力的叉积。第 0 帧为施力前初态。两者与 `contact_wrench` 均按 Fx、Fy、Fz、Mx、My、Mz 排列。另存 `indenter_quat_wxyz` 和 `indenter_angular_velocity_rad_s`，力控没有位置目标。
 - 仅在 `quasistatic_mask` 为真时将外载荷作为准静态参考。满载保持时连续 5 个场景步的线速度、角速度、线加速度和角加速度模长须分别低于 0.0001 m/s、0.1 rad/s、0.05 m/s² 和 50 rad/s²。这些是暂定筛选阈值，独立于存档间隔和待验证的接触读数。保持段若漏报接触仍计入误差。`run.json` 的 `stage` 记录阈值、样本数、漏报数、六分量平均误差（凝胶读数减参考值）和 RMSE。无合格样本时误差为 `null`。单步末子步接触力可能有振荡，准静态筛选不能证明瞬时平衡，也不能给出局部力图真值。
 
-台架采用预设凝胶和刚性外壳。外壳固定于世界系，顶面为传感器的 `z = 0`，凝胶底面固定在外壳上。当前外壳只通过粘接约束支撑凝胶，外壳碰撞关闭。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
+台架外壳固定于世界系，传感器原点为凝胶底面中心。Mini 和 GF225 的凝胶粘在亚克力板上，其余预设仍粘在外壳上。支撑结构通过粘接约束承载，不参与压头碰撞。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
 
 ### 方形白光传感器与实验室贴图
 
@@ -242,9 +262,39 @@ uv run --frozen python scripts/run_indentation.py --offset-mm 1 2 --slide-mm 1 -
 
 - `contact_force_map_n` 的形状为 (帧数, 高, 宽, 3)。`--force-resolution 宽 高` 默认 32 × 24，独立于相机。每格累加作用在凝胶上的力，单位 N。按传感器 +X、+Y、+Z 排列，向底面压缩为负 Z。网格覆盖静止凝胶的 XY 范围，列沿 +X，行沿 +Y。按当前接触位置归格，越界点计入边缘格。没有接触时全零。
 - N1 额外导出 `contact_surface_force_map_n`，按静止曲面网格行中心的 X 切向、纵向切向、朝外法向排列。`contact_surface_basis` 为每行的 3 × 3 正交基，行向量用传感器 XYZ 表示。应先转回 XYZ 再跨行求和。六维力始终从原始接触点和力计算。
-- `contact_wrench` 每帧依次给出 Fx、Fy、Fz（N）和 Mx、My、Mz（N·m）。`--reference-mm X Y Z` 指定传感器系参考点，默认外壳顶面中心 (0, 0, 0)，按米保存为 `wrench_reference_m`。力矩直接累加每个接触点相对参考点的位置与力的叉积，不受网格分辨率影响。
+- `contact_wrench` 每帧依次给出 Fx、Fy、Fz（N）和 Mx、My、Mz（N·m）。`--reference-mm X Y Z` 指定传感器系参考点，默认凝胶底面中心 (0, 0, 0)，按米保存为 `wrench_reference_m`。力矩直接累加每个接触点相对参考点的位置与力的叉积，不受网格分辨率影响。
 - 第 i 帧的接触点用 `a, b = state["contact_offsets"][i:i+2]` 定位，读取 `contact_points_m[a:b]` 和 `contact_forces_n[a:b]`。点是 SAP 三角形与四面体相交区域的质心或 Legacy 发生动量交换的 MPM 网格节点，随接触变化，没有稳定材料 ID。
 - 每个采样步取最后一个物理子步的 SAP 接触冲量或 Legacy 碰撞前后节点的动量变化，转到传感器系后除以该后端的子步时长。它表示该子步内的平均力，未跨采样间隔做平均。读取依赖 Genesis 1.4.6 内部字段，升级时需重新核对。材料、滑台和接触参数尚未标定，纯压入也可能出现横向力波动。
+
+## GelSight Mini 的支撑板与侧入光
+
+从接触面向内依次为反射涂层、4.5 mm 硅胶、4 mm 亚克力板和相机侧空气。板与硅胶在 `z = 0` 直接粘接，没有空气夹层。板的平面尺寸随凝胶，为 25.25 × 20.75 mm。板背面与简化外壳前端同在 `z = −4 mm`。外壳固定到台架或指端，沿用实心外形，内部光学场景省略壳体，相机位于 `z = −20 mm`，朝向 +Z。
+
+[支撑板定义](src/gentac/sensor.py) 的 `HousingSpec.plate` 同时决定机械装配和光学界面。板按刚体处理，忽略弯曲。Franka 每指把板与外壳装在同一刚体上，合并质量和惯量，按板厚补偿手指开度。板密度暂取 1180 kg/m³，每侧约 2.47 g。旧存档重渲染只能更新光学结果，复核装配需要重新运行物理仿真。
+
+台架和双指各侧的 `run.json` 在 `surface_diagnostics` 中记录粘接面相对支撑板的最大三维偏移 `max_bond_displacement_m` 与最大法向偏差 `max_bond_normal_error_m`。两者分别在全部采样帧和底面顶点上取最大值，单位为米。它们包含求解器约束更新和 MPM 表面重建误差，不能直接解释成材料脱胶。
+
+层次和侧入光参考 [OptiSense 图 9](https://arxiv.org/html/2504.14739v1#S7.F9)，颜色相对位置参考 [拆机图 2.1(b)](https://www.ias.informatik.tu-darmstadt.de/uploads/Team/ErikHelmut/msc_erik_forceful_umi.pdf#page=15)。按球压图的颜色梯度选定传感器坐标朝向。红光在 −Y、蓝光在 +Y，两者发光面均为 21 × 3 mm，绿光在 +X，发光面为 17 × 3 mm。三块等效矩形光源居中贴合板侧面，水平向内发光。板厚、材料参数、发光面积和强度均为暂定值。
+
+用同一次台架形变对比默认光栅和光追：
+
+```bash
+uv run --frozen python scripts/run_bench.py --sensor gelsight_mini --backend fem --shape sphere --steps 40 --save-every 4 --slide-mm 0.6 --release --camera --out output/mini-plate-demo
+uv run --frozen --extra pathtrace python scripts/render_tactile.py output/mini-plate-demo --renderer pathtrace --spp 256 --out output/mini-plate-trace
+```
+
+## GF225 等效荧光发光面
+
+[GF225 配置](src/gentac/optics/gf225.json) 参考[纬钛专利的候选光路](https://patents.google.com/patent/CN121631958A/zh)，量产型号的内部参数尚未核实。沿用 27 × 29 × 2 mm 的仿真凝胶和一层 15 × 15 的黑色标记贴图。透明硅胶与 3 mm 厚 PMMA 板直接粘接，板固定到外壳。Franka 指端使用简化载板，计入 PMMA 的质量和安装偏移。
+
+三条矩形发光面覆盖板的整个对应侧壁，−X 红、+X 蓝、−Y 绿，从侧面向板内发光。+Y 保留透明板与空气的界面。光强由各边的 `rgb` 直接给出，表示受激后出射光的相对强度。省略激发光源、波长转换及额外的白光贡献。两种物理渲染器读取同一套发光面。
+
+直接指定展开后的虚拟相机位于 (0, 0, −24 mm)，朝向 +Z。默认 `mirror_y: true` 保留单次平面反射的图像翻转，画面向右为 +X，向下为 −Y。RGB、深度、法线图和标记像素坐标同步翻转，三维读数保留传感器坐标。若实机输出已校正，可用 `--optics` 设置 `{"mirror_y":false}`。未建模镜面损耗或遮挡，板厚、虚拟机位、颜色顺序和强度均为假设。
+
+```bash
+uv run --frozen python scripts/run_bench.py --sensor gf225 --backend fem --shape box --depth-mm 0.3 --slide-mm 0.6 --release --steps 40 --save-every 8 --out output/gf225-box
+uv run --frozen --extra pathtrace python scripts/render_tactile.py output/gf225-box --renderer pathtrace --spp 64 --out output/gf225-box-pt
+```
 
 ## 内部触觉相机
 
@@ -252,18 +302,18 @@ uv run --frozen python scripts/run_indentation.py --offset-mm 1 2 --slide-mm 1 -
 
 | 传感器配置 | 余弦 LED | 空气界面 Z | 折射率 | 涂层粗糙度 α | 曝光增益 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [GelSight Mini](src/gentac/optics/gelsight_mini.json) | 3 | −6 mm | 1.41 | 0.45 | 2.8 |
-| [GF225](src/gentac/optics/gf225.json) | 4 | −9 mm | 1.42 | 0.52 | 3.5 |
+| [GelSight Mini](src/gentac/optics/gelsight_mini.json) | 3 个矩形 | −4 mm | 1.49 / 1.41 | 0.45 | 2.8 |
+| [GF225](src/gentac/optics/gf225.json) | 3 个等效荧光面 | −3 mm | 1.49 / 1.42 | 0.52 | 3.5 |
 | [千觉夸克 N1](src/gentac/optics/xense_n1.json) | 6 | −7 mm | 1.40 | 0.48 | 2.6 |
 
 在台架、Franka、批量实验和离线重渲染中可使用以下选项。光学选项与 FEM / MPM 独立，`--renderer legacy` 和 MPM 的 Legacy 接触耦合器是两件事。
 
-- `--renderer raster` 从变形接触面向相机投影，按 Snell 定律穿过平面界面。光栅化后在选中三角形内重新计算折射射线交点、平滑法线及材料坐标。LED 近似为点源，计算余弦发射、距离平方反比、入射余弦、网格自遮挡、Beer 消光及 Fresnel 透射。只计算直达光。曲面折射投影的三角形边界以直线近似。
-- `--renderer pathtrace --spp 64` 使用可选 Mitsuba 3 的 CPU scalar_rgb 和 volpath。真实几何为变形网格，光源为有限圆盘，照明包含介质内各向同性散射、吸收、介电界面折射与多次反射。默认每像素 8 条路径、最大深度 8、固定随机种子，低采样率会产生噪声和亮点。通过 `uv run --frozen --extra pathtrace` 启用，缺少依赖时显式报错。
+- `--renderer raster` 从变形接触面向相机投影，按 Snell 定律穿过平面界面。光栅化后在选中三角形内重新计算折射射线交点、平滑法线及材料坐标。Mini 和 GF225 对每块矩形灯做 3 × 2 点积分，计算板到凝胶的折射和立体角变化，自遮挡用直线近似。其余型号使用点源近似。统一计算余弦发射、距离平方反比、入射余弦、网格自遮挡、Beer 消光及 Fresnel 透射。只计算直达光。曲面折射投影的三角形边界以直线近似。
+- `--renderer pathtrace --spp 64` 使用可选 Mitsuba 3 的 CPU scalar_rgb 和 volpath。真实几何为变形网格，Mini 和 GF225 使用板侧矩形面光源、有限尺寸板和随形变更新的硅胶侧壁，其他型号使用有限圆盘，照明包含介质内各向同性散射、吸收、介电界面折射与多次反射。默认每像素 8 条路径、最大深度 8、固定随机种子，低采样率会产生噪声和亮点。通过 `uv run --frozen --extra pathtrace` 启用，缺少依赖时显式报错。
 - `--renderer legacy` 恢复上版预设。Mini 使用 Taxim 背景与多项式，GF225 使用 ViTai 背景与四层网络，N1 使用 [旧版拟合灯光](src/gentac/optics/xense_n1_legacy.json)。参见[光学资产来源](src/gentac/calibration/README.md)。
 - `--renderer analytic` 使用旧版方向光和 Blinn–Phong，可通过 `examples/near_field_leds.json` 改用旧版近场灯。旧配置中的方向光、环境光和 Phong 参数会选中这条路径。
 
-同一个传感器的两种物理渲染器使用该型号自己的参数。透明基板与凝胶合并为单一均匀介质，LED 位于介质中。没有建模侧壁、真实多层涂层或完整镜头组。LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
+同一个传感器的两种物理渲染器使用该型号自己的参数。Mini 和 GF225 的 `edge_lights` 按板边、宽、高与相对强度定义。其余两款仍使用单一均匀介质，省略侧壁，LED 位于介质中。各型号均省略真实多层涂层和完整镜头组。非矩形 LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
 
 ### 更换光照或重新生成视频
 
@@ -284,14 +334,16 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --renderer raster 
 uv run --frozen python scripts/compare_optics.py /path/to/dataPack.npz --sensor gelsight_mini --order bgr --radius-mm 2.35 --pitch-mm 0.0295
 ```
 
-输入包含无标记背景 `f0`、接触图 `imgs`、像素圆心 `touch_center`（X、Y）与半径 `touch_radius`。图像按 0–255 计。依实测填写球半径和每像素毫米数。物理渲染在静止平面上构造理想球冠网格，按像素间距估算近轴焦距，用折射射线反投影圆心。受压图和无载图都来自渲染器，实拍仅用于误差计算。仅对标注圆内计算原始 RGB 误差 `mae`、相对各自背景的增量误差 `delta_mae`、无变化基线 `flat_mae` 和增量相关系数。不覆盖凝胶力学或标记位移。旧版 `--renderer legacy` 使用理想球面法线与实拍背景。
+输入包含无标记背景 `f0`、接触图 `imgs`、像素圆心 `touch_center`（X、Y）与半径 `touch_radius`。图像按 0–255 计。依实测填写球半径和每像素毫米数。物理渲染在静止平面上构造理想球冠网格，按像素间距估算近轴焦距，用折射射线反投影圆心。受压图和无载图都来自渲染器，渲染不读取实拍背景。仅对标注圆内计算原始 RGB 误差 `mae`、相对各自背景的增量误差 `delta_mae`、无变化基线 `flat_mae` 和增量相关系数。不覆盖凝胶力学或标记位移。旧版 `--renderer legacy` 使用理想球面法线与实拍背景。
 
-Mini 标定包 24 帧、假设球半径 2.35 mm、0.0295 mm/px 的检查结果如下。MAE 单位为 8 位 RGB 数值，零变化基线的增量 MAE 为 30.01。旧模型使用同源标定数据。两份 640 × 480 标定包重复，GF225 和 N1 仍缺独立配对数据。
+Mini 标定包 24 帧、假设球半径 2.35 mm、0.0295 mm/px 的检查结果如下。MAE 单位为 8 位 RGB 数值，零变化基线的增量 MAE 为 30.01。本批图用于选择分层模型的灯位朝向，不能作为独立验证。分层光追在 8 spp 下增量误差高于零变化基线。旧 Taxim 模型使用同源标定数据。两份 640 × 480 标定包重复，GF225 和 N1 仍缺独立配对数据。
 
 | 模式 | RGB MAE | 增量 MAE | 增量相关系数 |
 | --- | ---: | ---: | ---: |
-| raster | 57.27 | 24.50 | 0.558 |
-| pathtrace，8 spp | 55.03 | 28.14 | 0.299 |
+| 分层 raster | 70.03 | 21.25 | 0.685 |
+| 分层 pathtrace，8 spp | 52.18 | 36.24 | 0.297 |
+| 旧单层 raster | 57.27 | 24.50 | 0.558 |
+| 旧单层 pathtrace，8 spp | 55.03 | 28.14 | 0.299 |
 | legacy，Taxim | 20.23 | 20.23 | 0.732 |
 
 ### 读数

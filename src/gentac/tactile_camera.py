@@ -17,6 +17,7 @@ from .markers import contact_face_mask
 from .photometry import PROFILES, REVISION, background, optical_delta
 from .raster import rasterize
 from .refraction import project, rays
+from .sensor import PlateSpec
 from .transport import direct_light, trace
 
 Vector3 = tuple[float, float, float]
@@ -75,6 +76,40 @@ class Led:
         object.__setattr__(self, "rgb", _rgb(self.rgb, "LED RGB"))
 
 
+@dataclass(frozen=True)
+class EdgeLight:
+    """Centered rectangular output face optically coupled to one plate edge."""
+
+    edge: str
+    width_m: float
+    height_m: float
+    rgb: Vector3
+
+    def __post_init__(self) -> None:
+        """Validate the aperture and its integrated relative RGB power."""
+        if (
+            self.edge not in ("+x", "-x", "+y", "-y")
+            or not np.isfinite((self.width_m, self.height_m)).all()
+            or min(self.width_m, self.height_m) <= 0
+        ):
+            raise ValueError(
+                "Expected a signed plate edge and positive aperture dimensions"
+            )
+        object.__setattr__(self, "rgb", _rgb(self.rgb, "Edge RGB"))
+
+    def frame(
+        self, span: NDArray, thickness: float
+    ) -> tuple[NDArray, NDArray, NDArray]:
+        """Return center, inward normal and horizontal tangent in sensor axes."""
+        axis = int(self.edge[1] == "y")
+        if self.width_m > span[1 - axis] + 1e-8 or self.height_m > thickness:
+            raise ValueError("Emitter must fit its plate edge")
+        normal = np.eye(3)[axis] * (-1 if self.edge[0] == "+" else 1)
+        center = -normal * span[axis] / 2
+        center[2] = -thickness / 2
+        return center, normal, np.cross([0.0, 0.0, 1.0], normal)
+
+
 _DEFAULT_LIGHTS = (
     DirectionalLight((0.8, 0.0, -0.6), (1.0, 0.0, 0.0)),
     DirectionalLight((-0.4, 0.4 * np.sqrt(3), -0.6), (0.0, 1.0, 0.0)),
@@ -101,6 +136,9 @@ class CameraSpec:
     shininess: float = 24.0
     lights: tuple[DirectionalLight, ...] = _DEFAULT_LIGHTS
     leds: tuple[Led, ...] = ()
+    plate: PlateSpec | None = None
+    edge_lights: tuple[EdgeLight, ...] = ()
+    mirror_y: bool = False
     profile: str = "analytic"
     marker_reflectance: float = 0.0
     blur_sigma_px: float = 0.0
@@ -127,6 +165,8 @@ class CameraSpec:
 
     def __post_init__(self) -> None:
         """Reject camera settings that cannot produce a valid image."""
+        if not isinstance(self.mirror_y, bool):
+            raise TypeError("mirror_y must be a boolean")
         if any(
             isinstance(size, bool) or not isinstance(size, Integral) or size < 1
             for size in (self.width_px, self.height_px)
@@ -152,6 +192,32 @@ class CameraSpec:
             raise ValueError(
                 "A finite aperture requires pathtrace and positive focus_distance_m"
             )
+        if self.plate is not None:
+            if not isinstance(self.plate, PlateSpec) or self.profile not in (
+                "raster",
+                "pathtrace",
+            ):
+                raise ValueError("A plate requires physical optics")
+            if self.profile == "pathtrace" and self.max_depth < 5:
+                raise ValueError(
+                    "Side-lit plate requires max_depth >= 5 for the direct coating path"
+                )
+            object.__setattr__(self, "interface_z_m", -self.plate.thickness_m)
+            if (
+                not self.edge_lights
+                or self.leds
+                or any(
+                    not isinstance(l, EdgeLight) or l.height_m > self.plate.thickness_m
+                    for l in self.edge_lights
+                )
+                or len({l.edge for l in self.edge_lights}) != len(self.edge_lights)
+            ):
+                raise ValueError(
+                    "Use one fitted rectangular emitter per illuminated plate edge"
+                )
+            object.__setattr__(self, "edge_lights", tuple(self.edge_lights))
+        elif self.edge_lights:
+            raise ValueError("Edge lights require a support plate")
         if self.profile in ("raster", "pathtrace"):
             args = (
                 self.ior,
@@ -184,7 +250,7 @@ class CameraSpec:
                 raise ValueError(
                     "Invalid physical optics or interface outside camera frustum"
                 )
-            if self.lights or not self.leds:
+            if self.lights or not (self.leds or self.edge_lights):
                 raise ValueError(
                     "Physical rendering requires LEDs without directional lights"
                 )
@@ -238,13 +304,37 @@ class CameraSpec:
             )
 
     @classmethod
-    def from_json(cls, path: Path, *, base: "CameraSpec | None" = None) -> "CameraSpec":
+    def from_json(
+        cls,
+        path: Path,
+        *,
+        base: "CameraSpec | None" = None,
+        plate: PlateSpec | None = None,
+    ) -> "CameraSpec":
         """Read settings from JSON and resolve any texture relative to the config."""
         path = Path(path)
         settings = json.loads(path.read_text(encoding="utf-8"))
         try:
             if not isinstance(settings, dict):
                 raise TypeError("Expected a JSON object")
+            if plate is not None:
+                settings["plate"] = plate
+            elif "plate" in settings:
+                raise ValueError(
+                    "Set plate geometry on the sensor, not in an optical override"
+                )
+            if "edge_lights" in settings:
+                settings["edge_lights"] = tuple(
+                    EdgeLight(**item) for item in settings["edge_lights"]
+                )
+                settings.setdefault("leds", [])
+            if (
+                base
+                and base.plate
+                and "interface_z_m" in settings
+                and settings["interface_z_m"] != -base.plate.thickness_m
+            ):
+                raise ValueError("The acrylic thickness determines the air interface")
             if settings.get("texture_path") is not None:
                 settings["texture_path"] = (
                     path.resolve().parent / settings["texture_path"]
@@ -266,6 +356,9 @@ class CameraSpec:
                         "Calibrated optics cannot take lighting parameters"
                     )
                 settings["leds"] = []
+                settings.update(plate=None, edge_lights=(), mirror_y=False)
+            if settings.get("profile") == "analytic":
+                settings.update(plate=None, edge_lights=(), mirror_y=False)
             if "lights" in settings:
                 settings.setdefault("leds", [])
             if "leds" in settings:
@@ -446,6 +539,11 @@ def render_tactile(
     material_span = np.ptp(material_xy, axis=0)
     if np.any(material_span <= 0):
         raise ValueError("Tactile camera contact surface must span both material axes")
+    if camera.plate:
+        if not np.allclose(material_low, -material_span / 2, atol=1e-7):
+            raise ValueError("The plate footprint must be centered on the sensor axis")
+        for edge_light in camera.edge_lights:
+            edge_light.frame(material_span, camera.plate.thickness_m)
     material_uv = (material_xy - material_low) / material_span
     marker_rest = markers[0] if marker_rest is None else marker_rest
     if marker_rest.shape != markers.shape[1:] or not np.isfinite(marker_rest).all():
@@ -471,7 +569,9 @@ def render_tactile(
 
     def project_xy(points):
         if physical:
-            return project(points, camera_z, camera.interface_z_m, camera.ior)
+            return project(
+                points, camera_z, camera.interface_z_m, camera.ior, camera.plate
+            )
         return points[..., :2] / (points[..., 2:] - camera_z)
 
     grid = None
@@ -483,7 +583,7 @@ def render_tactile(
         if camera.radial_k1 or camera.radial_k2:
             grid = inverse_grid(slopes, focal, camera.radial_k1, camera.radial_k2)
         origins, refracted, power = rays(
-            slopes, camera_z, camera.interface_z_m, camera.ior
+            slopes, camera_z, camera.interface_z_m, camera.ior, camera.plate
         )
     directions = np.asarray([light.direction for light in camera.lights]).reshape(-1, 3)
     directions = _unit_vectors(directions)
@@ -511,10 +611,10 @@ def render_tactile(
         z = frame[:, 2] - camera_z
         if np.any(z <= 0):
             raise ValueError("The contact surface crosses the tactile camera plane")
-        if (
-            physical
-            and frame[:, 2].min()
-            <= max(led.position_m[2] for led in camera.leds) + camera.led_radius_m
+        if physical and frame[:, 2].min() <= (
+            0.0
+            if camera.plate
+            else max(led.position_m[2] for led in camera.leds) + camera.led_radius_m
         ):
             raise ValueError("Surface intersects the LED layer")
         projected = focal * project_xy(frame) + principal
@@ -545,12 +645,27 @@ def render_tactile(
             depth[valid] = xyz[:, 2] - camera_z
             if camera.profile == "raster":
                 shading = direct_light(
-                    camera, frame, triangles, xyz, smooth, -ray, distance, power[valid]
+                    camera,
+                    frame,
+                    triangles,
+                    xyz,
+                    smooth,
+                    -ray,
+                    distance,
+                    power[valid],
+                    material_span,
                 )
                 shaded = _sample_texture(texture, uv) * shading
             else:
                 shaded = trace(
-                    camera, frame, triangles, vertex_n, material_uv, texture, focal
+                    camera,
+                    frame,
+                    triangles,
+                    vertex_n,
+                    material_uv,
+                    texture,
+                    focal,
+                    material_span,
                 )[valid]
             shaded = shaded * camera.exposure
         else:
@@ -632,6 +747,11 @@ def render_tactile(
             valid = np.isfinite(depth)
         if physical:
             signal = readout(signal, valid, camera, index_frame)
+        if camera.mirror_y:
+            # Unfold a single planar reflection into a virtual camera. Only
+            # image indexing changes; normal components stay in sensor axes.
+            signal, depth = signal[::-1], depth[::-1]
+            normal_image, smooth_image = normal_image[::-1], smooth_image[::-1]
         rgb_frames.append(np.rint(np.clip(signal, 0, 1) * 255).astype(np.uint8))
         depth_frames.append(depth.astype(np.float32))
         normals_frames.append(normal_image)
@@ -641,8 +761,14 @@ def render_tactile(
     if grid is not None:
         marker_xy = distort(marker_xy, camera.radial_k1, camera.radial_k2)
     marker_uv = focal * marker_xy + principal
+    if camera.mirror_y:
+        # Pixel centers are at half-integer coordinates.
+        marker_uv[..., 1] = height - marker_uv[..., 1]
     depth = np.stack(depth_frames)
     settings = asdict(camera)
+    if not camera.plate:
+        settings.pop("plate")
+        settings.pop("edge_lights")
     if physical:
         for unused in ("ambient_rgb", "specular_rgb", "shininess", "lights"):
             settings.pop(unused)
@@ -668,7 +794,14 @@ def render_tactile(
             "tactile_marker_disp_px": marker_uv - marker_uv[0],
         },
         {
-            "model": "Mitsuba volpath, dielectric window, scattering medium, disk LEDs and GGX"
+            "model": (
+                "Mitsuba volpath"
+                if camera.profile == "pathtrace"
+                else "refractive raster, direct quadrature"
+            )
+            + ", side-coupled rectangles, acrylic, silicone and GGX"
+            if camera.plate
+            else "Mitsuba volpath, dielectric window, scattering medium, disk LEDs and GGX"
             if camera.profile == "pathtrace"
             else "refractive raster, direct cosine LEDs, shadow rays and GGX"
             if physical
@@ -681,7 +814,11 @@ def render_tactile(
             "focal_length_px": float(focal),
             "principal_point_px": principal.tolist(),
             "position_m": [0.0, 0.0, camera_z],
-            "axes": {"right": "+X", "down": "+Y", "forward": "+Z"},
+            "axes": {
+                "right": "+X",
+                "down": "-Y" if camera.mirror_y else "+Y",
+                "forward": "+Z",
+            },
             "marker_diameter_m": camera.marker_diameter_m,
             "settings": settings,
             "z_buffer_frames": overlap_frames,

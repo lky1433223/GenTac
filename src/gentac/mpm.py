@@ -23,14 +23,14 @@ from .bench import (
     GAP_M,
     RELEASE_GAP_M,
     STEP_S,
-    add_housing,
+    add_backing,
     contact_height,
     run_stage,
     stage_morph,
     validate_bench,
 )
 from .force_control import ForceControl
-from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
+from .sensor import MINI_HOUSING, ContactPatch, GelSpec, HousingSpec, make_gel_mesh
 
 BOND_STIFFNESS_N_M = 5_000.0
 
@@ -39,30 +39,51 @@ def _particle_size(spec: GelSpec) -> float:
     return min(0.00065, spec.size_m[2] / 3)
 
 
+def _spacing(
+    spec: GelSpec, particle: float | None, grid: float | None
+) -> tuple[float, float]:
+    default = _particle_size(spec)
+    particle = default if particle is None else particle
+    grid = default if grid is None else grid
+    if not np.isfinite((particle, grid)).all() or min(particle, grid) <= 0:
+        raise ValueError("MPM particle and grid spacings must be finite and positive")
+    if particle > spec.size_m[2] / 3:
+        raise ValueError("MPM requires at least three particle layers through the gel")
+    return particle, grid
+
+
 def mpm_options(
     spec: GelSpec,
     *,
+    particle_spacing_m: float | None = None,
+    grid_spacing_m: float | None = None,
     lower_bound: tuple[float, float, float],
     upper_bound: tuple[float, float, float],
 ) -> gs.options.MPMOptions:
     """Configure a bounded MPM grid with at least three particle layers."""
-    spacing = _particle_size(spec)
+    particle, grid = _spacing(spec, particle_spacing_m, grid_spacing_m)
     return gs.options.MPMOptions(
-        particle_size=spacing,
-        grid_density=1.0 / spacing,
+        particle_size=particle,
+        grid_density=1.0 / grid,
         lower_bound=lower_bound,
         upper_bound=upper_bound,
         gravity=(0, 0, 0),
     )
 
 
-def mpm_substeps(spec: GelSpec) -> int:
+def mpm_substeps(
+    spec: GelSpec,
+    particle_spacing_m: float | None = None,
+    grid_spacing_m: float | None = None,
+) -> int:
     """Choose explicit substeps from the grid spacing and elastic wave speed."""
     e, nu = spec.young_pa, spec.poisson
     mu = e / (2 * (1 + nu))
     lam = e * nu / ((1 + nu) * (1 - 2 * nu))
     wave_speed = np.sqrt((lam + 2 * mu) / spec.density)
-    stable_dt = _particle_size(spec) * min(0.02, 0.28 / wave_speed)
+    particle, grid = _spacing(spec, particle_spacing_m, grid_spacing_m)
+    # Respect Genesis' 0.02 * dx guidance even with a finer background grid.
+    stable_dt = min(0.02 * min(particle, grid), 0.28 * grid / wave_speed)
     return max(1, int(np.ceil(STEP_S / stable_dt)))
 
 
@@ -135,6 +156,7 @@ def bind_gel(
     position: tuple[float, float, float] = (0, 0, 0),
     rotation: NDArray | None = None,
     fixed: bool = False,
+    patch: ContactPatch | None = None,
 ) -> MaterialSurface:
     """Bond the basal particle layer and bind the shared rest surface to particles."""
     if spec.bonded_face != "bottom":
@@ -148,7 +170,7 @@ def bind_gel(
     # particles to their rest position. Use the same link bond on both mounts.
     gel.set_particle_constraints(basal, link.idx, BOND_STIFFNESS_N_M)
 
-    mesh = make_gel_mesh(spec)
+    mesh = make_gel_mesh(spec, patch)
     rest = np.asarray(mesh.vertices)
     distance, indices = cKDTree(local).query(rest, k=min(24, len(local)))
     # Weighted affine fits reproduce translations and linear displacement fields,
@@ -348,6 +370,9 @@ def simulate(
     offset_m: tuple[float, float] = (0.0, 0.0),
     release: bool = False,
     shape: str = "sphere",
+    particle_spacing_m: float | None = None,
+    grid_spacing_m: float | None = None,
+    patch: ContactPatch | None = None,
 ) -> dict[str, NDArray | dict]:
     """Return deformation and Legacy contact loads for the fixed indentation bench."""
     validate_bench(spec, depth_m, steps, save_every, radius_m, slide_m, offset_m, shape)
@@ -358,10 +383,9 @@ def simulate(
         + radius_m
         + (RELEASE_GAP_M if release and control is None else GAP_M)
     )
-    substeps = mpm_substeps(spec)
-    padding = 7 * _particle_size(spec)
-    housing_size = housing.size_m(spec)
-    housing_center = (0.0, housing.center_y_m, -housing_size[2] / 2)
+    particle, grid = _spacing(spec, particle_spacing_m, grid_spacing_m)
+    substeps = mpm_substeps(spec, particle, grid)
+    padding = 7 * max(particle, grid)
     if not gs._initialized:
         gs.init(backend=gs.cpu, precision="64", logging_level="warning")
     with TemporaryDirectory(prefix="gentac-mpm-") as scratch:
@@ -378,6 +402,8 @@ def simulate(
             ),
             mpm_options=mpm_options(
                 spec,
+                particle_spacing_m=particle,
+                grid_spacing_m=grid,
                 lower_bound=(-width / 2 - padding, -length / 2 - padding, -padding),
                 upper_bound=(
                     width / 2 + padding,
@@ -389,15 +415,11 @@ def simulate(
         )
         try:
             recorder = install_contact_recorder(scene)
-            housing_body = add_housing(
-                scene,
-                housing_size,
-                housing_center,
-                Path(scratch),
-                tapered=housing.tapered,
+            backing, housing_size, housing_center = add_backing(
+                scene, spec, housing, Path(scratch), capture_camera
             )
             gel = add_gel(scene, spec, Path(scratch) / "gel.obj")
-            softness = 0.15 * _particle_size(spec)
+            softness = 0.15 * grid
             stage = scene.add_entity(
                 stage_morph(
                     Path(scratch),
@@ -415,9 +437,6 @@ def simulate(
             )
             camera = None
             if capture_camera:
-                from .bench import add_table
-
-                add_table(scene, housing_size, housing_center)
                 span = max(*housing_size[:2], housing_size[2] + height + 2 * radius_m)
                 camera = scene.add_camera(
                     res=(800, 700),
@@ -431,7 +450,7 @@ def simulate(
             scene.build()
             link = stage.get_link("indenter")
             recorder.track_link(link)
-            surface = bind_gel(gel, spec, housing_body.base_link, fixed=True)
+            surface = bind_gel(gel, spec, backing.base_link, fixed=True, patch=patch)
             state = run_stage(
                 scene,
                 stage,
@@ -460,10 +479,11 @@ def simulate(
             "substep_s": STEP_S / substeps,
             "substeps": substeps,
             "material_model": _model(spec),
-            "particle_spacing_m": _particle_size(spec),
-            "grid_spacing_m": _particle_size(spec),
+            "particle_spacing_m": particle,
+            "particle_count": len(surface.rest_particles),
+            "grid_spacing_m": grid,
             "coupling_softness_m": softness,
-            "bond": "basal particles attached to fixed housing link",
+            "bond": "basal particles attached to fixed backing link",
             "bond_stiffness_n_m": BOND_STIFFNESS_N_M,
             "surface": "fixed affine-weighted particle displacement interpolation",
         },

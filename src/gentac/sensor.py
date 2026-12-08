@@ -45,6 +45,45 @@ class GelSpec:
 
 
 @dataclass(frozen=True)
+class PlateSpec:
+    """Rigid acrylic bonded at z=0. Its footprint follows the gel."""
+
+    thickness_m: float
+    ior: float
+    absorption_m_inv: float = 0.0
+    scattering_m_inv: float = 0.0
+    density_kg_m3: float = 1180.0
+
+    def __post_init__(self) -> None:
+        """Validate positive dimensions and passive optical coefficients."""
+        if (
+            not np.isfinite(list(vars(self).values())).all()
+            or self.thickness_m <= 0
+            or self.ior < 1
+            or self.density_kg_m3 <= 0
+            or min(self.absorption_m_inv, self.scattering_m_inv) < 0
+        ):
+            raise ValueError("Invalid plate dimensions or material")
+
+    def size_m(self, gel: GelSpec) -> tuple[float, float, float]:
+        """Return the dimensions of the rigid support in sensor axes."""
+        return (*gel.size_m[:2], self.thickness_m)
+
+    def metadata(self, gel: GelSpec) -> dict:
+        """Report the rigid stack independently of camera capture."""
+        return {
+            **vars(self),
+            "size_m": self.size_m(gel),
+            "center_m": (0.0, 0.0, -self.thickness_m / 2),
+            "material": "PMMA",
+            "parent": "housing",
+            "joint": "fixed",
+            "mass_kg": float(np.prod(self.size_m(gel)) * self.density_kg_m3),
+            "assumptions": "provisional material and thickness, optically bonded without air gap",
+        }
+
+
+@dataclass(frozen=True)
 class HousingSpec:
     """Dimensions of the rigid backing below the sensor-frame origin, in meters."""
 
@@ -53,6 +92,12 @@ class HousingSpec:
     overhang_y_m: float | None = None
     center_y_m: float = 0.0
     tapered: bool = False
+    plate: PlateSpec | None = None
+
+    @property
+    def plate_depth_m(self) -> float:
+        """Return housing setback below the gel bonding plane."""
+        return self.plate.thickness_m if self.plate else 0.0
 
     def size_m(self, gel: GelSpec) -> tuple[float, float, float]:
         """Return the backing size for the given gel footprint."""
@@ -117,10 +162,80 @@ MINI_GEL = GelSpec(
 )
 MINI_MARKERS = MarkerGrid(columns=11, rows=9, margin_m=0.002)
 # Provisional backing dimensions for the fixed bench.
-MINI_HOUSING = HousingSpec(overhang_m=0.002, thickness_m=0.006)
+MINI_HOUSING = HousingSpec(
+    overhang_m=0.002,
+    thickness_m=0.006,
+    plate=PlateSpec(0.004, 1.49, absorption_m_inv=0.2),
+)
 
 
-def make_gel_mesh(spec: GelSpec) -> trimesh.Trimesh:
+@dataclass(frozen=True)
+class ContactPatch:
+    """Static refinement region in the undeformed sensor plane."""
+
+    lower_m: tuple[float, float]
+    upper_m: tuple[float, float]
+    levels: int
+
+    def __post_init__(self) -> None:
+        """Check bounds before allocating any refined surface."""
+        bounds = np.asarray((self.lower_m, self.upper_m))
+        if (
+            bounds.shape != (2, 2)
+            or not np.isfinite(bounds).all()
+            or np.any(bounds[0] >= bounds[1])
+            or not isinstance(self.levels, int)
+            or self.levels < 0
+        ):
+            raise ValueError("Invalid contact patch bounds or subdivision count")
+
+    def refine(self, mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+        """Bisect shared edges, including transition faces and adjacent walls."""
+        for _ in range(self.levels):
+            xy = mesh.triangles[:, :, :2]
+            selected = (
+                (mesh.face_normals[:, 2] > 0)
+                & np.all(xy.max(axis=1) > self.lower_m, axis=1)
+                & np.all(xy.min(axis=1) < self.upper_m, axis=1)
+            )
+            mesh = _split_surface(mesh, selected)
+        return mesh
+
+
+def _split_surface(mesh: trimesh.Trimesh, selected: NDArray) -> trimesh.Trimesh:
+    # Index each midpoint once. Neighbors split only the edges they share
+    # with the refined patch, so the shell stays closed for tetrahedralization.
+    edges = mesh.edges_unique_inverse.reshape(-1, 3)
+    split = np.unique(edges[selected])
+    mids = np.full(len(mesh.edges_unique), -1, dtype=int)
+    mids[split] = len(mesh.vertices) + np.arange(len(split))
+    vertices = np.vstack(
+        (mesh.vertices, mesh.vertices[mesh.edges_unique[split]].mean(1))
+    )
+    midpoint = mids[edges]
+    count = (midpoint >= 0).sum(axis=1)
+    faces = [mesh.faces[count == 0]]
+    for n in (1, 2, 3):
+        mask = count == n
+        if not mask.any():
+            continue
+        m = midpoint[mask]
+        # Rotate the winding so AB is split for one cut, AB and BC for two.
+        start = m.argmax(1) if n == 1 else (m.argmin(1) + 1) % 3
+        order = (start[:, None] + np.arange(3)) % 3
+        a, b, c = np.take_along_axis(mesh.faces[mask], order, axis=1).T
+        ab, bc, ca = np.take_along_axis(m, order, axis=1).T
+        if n == 1:
+            parts = [(a, ab, c), (ab, b, c)]
+        elif n == 2:
+            parts = [(a, ab, c), (ab, bc, c), (ab, b, bc)]
+        else:
+            parts = [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)]
+        faces.extend(np.column_stack(part) for part in parts)
+    return trimesh.Trimesh(vertices, np.vstack(faces), process=False)
+
+
+def make_gel_mesh(spec: GelSpec, patch: ContactPatch | None = None) -> trimesh.Trimesh:
     """Create a closed gel volume with refined contact and bonded faces for tetrahedralization."""
     width, length, _ = spec.size_m
     n = spec.surface_grid
@@ -160,9 +275,10 @@ def make_gel_mesh(spec: GelSpec) -> trimesh.Trimesh:
             )
         )
 
-    return trimesh.Trimesh(
+    mesh = trimesh.Trimesh(
         vertices=vertices, faces=np.concatenate((floor, ceiling, *walls)), process=False
     )
+    return patch.refine(mesh) if patch else mesh
 
 
 def make_tapered_housing(size_m: tuple[float, float, float]) -> trimesh.Trimesh:

@@ -51,9 +51,35 @@ def _pose(link):
     return _numpy(link.get_pos()), gs.utils.geom.quat_to_R(_numpy(link.get_quat()))
 
 
-def _sensor_pose(link):
+def _bond_offset(housing):
+    return _FINGER_OFFSET + _FINGER_ROTATION[:, 2] * housing.plate_depth_m
+
+
+def _sensor_pose(link, offset):
     position, rotation = _pose(link)
-    return position + rotation @ _FINGER_OFFSET, rotation @ _FINGER_ROTATION
+    return position + rotation @ offset, rotation @ _FINGER_ROTATION
+
+
+def _weld_plate_inertia(finger, center, size, density):
+    # The Panda MJCF has explicit, axis-aligned inertials: geometry density alone
+    # would not change the rigid link. Combine both bodies about the new COM.
+    inertial = finger.find("inertial")
+    m0 = float(inertial.attrib["mass"])
+    m1 = float(np.prod(size) * density)
+    origin = np.fromstring(inertial.attrib["pos"], sep=" ")
+    tensor = np.diag(np.fromstring(inertial.attrib.pop("diaginertia"), sep=" "))
+    squared = np.square(size)
+    tensor += np.diag((squared.sum() - squared) * (m1 / 12))
+    delta = center - origin
+    tensor += (
+        m0 * m1 / (m0 + m1) * ((delta @ delta) * np.eye(3) - np.outer(delta, delta))
+    )
+    inertial.set("mass", str(m0 + m1))
+    inertial.set("pos", " ".join(map(str, origin + delta * m1 / (m0 + m1))))
+    inertial.set(
+        "fullinertia",
+        " ".join(map(str, tensor[[0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]])),
+    )
 
 
 def _robot_asset(directory, gel, housing):
@@ -80,6 +106,26 @@ def _robot_asset(directory, gel, housing):
             group="2",
             mass="0",
         )
+        if housing.plate:
+            # Welded geometries share the existing finger's rigid body and pose.
+            x, y, t = housing.plate.size_m(gel)
+            plate_center = _FINGER_OFFSET + _FINGER_ROTATION[:, 2] * (t / 2)
+            _weld_plate_inertia(
+                finger, plate_center, (x, t, y), housing.plate.density_kg_m3
+            )
+            ElementTree.SubElement(
+                finger,
+                "geom",
+                name=f"{name}_acrylic_plate",
+                type="box",
+                size=f"{x / 2} {t / 2} {y / 2}",
+                pos=" ".join(map(str, plate_center)),
+                rgba="0.58 0.76 0.86 1",
+                contype="0",
+                conaffinity="0",
+                group="2",
+                density=str(housing.plate.density_kg_m3),
+            )
     path = directory / "franka_tactile.xml"
     model.write(path, encoding="unicode")
     return path, thickness
@@ -93,7 +139,7 @@ def _add_robot(scene, path):
     )
 
 
-def _plan(path, lift_m):
+def _plan(path, lift_m, offset, opening):
     scene = gs.Scene(show_viewer=False, renderer=None)
     try:
         robot = _add_robot(scene, path)
@@ -115,10 +161,10 @@ def _plan(path, lift_m):
             if np.linalg.norm(_numpy(error)) > 1e-3:
                 raise RuntimeError("Franka could not reach the grasp waypoint")
             waypoint = _numpy(seed)
-            waypoint[-2:] = _OPEN_M
+            waypoint[-2:] = opening
             waypoints.append(waypoint)
         robot.set_qpos(waypoints[0])
-        poses = [_sensor_pose(robot.get_link(name)) for name in _FINGERS]
+        poses = [_sensor_pose(robot.get_link(name), offset) for name in _FINGERS]
         return waypoints, poses
     finally:
         scene.destroy()
@@ -280,7 +326,9 @@ def _simulate(
     with TemporaryDirectory(prefix="gentac-grasp-") as scratch:
         directory = Path(scratch)
         robot_path, carrier_thickness = _robot_asset(directory, spec, preset.housing)
-        (start, grasp, raised), poses = _plan(robot_path, lift_m)
+        offset = _bond_offset(preset.housing)
+        opening = _OPEN_M + preset.housing.plate_depth_m
+        (start, grasp, raised), poses = _plan(robot_path, lift_m, offset, opening)
         scene, substeps = _grasp_scene(backend, spec, lift_m, capture_camera)
         try:
             if backend == "fem":
@@ -375,12 +423,7 @@ def _simulate(
             if backend == "mpm":
                 recorder.track_link(block.base_link)
 
-            closed = (
-                _BLOCK_SIZE_M[1] / 2
-                - _FINGER_OFFSET[1]
-                + spec.size_m[2]
-                - compression_m
-            )
+            closed = _BLOCK_SIZE_M[1] / 2 - offset[1] + spec.size_m[2] - compression_m
             shared, finger_frames = [], [[], []]
             camera_frames = []
             empty = np.empty((0, 3))
@@ -394,7 +437,7 @@ def _simulate(
                 lift = _smooth_ramp((fraction - 0.35) / 0.21)
                 target = start[:7] + approach * (grasp[:7] - start[:7])
                 target += lift * (raised[:7] - grasp[:7])
-                finger_target = _OPEN_M + close * (closed - _OPEN_M)
+                finger_target = opening + close * (closed - opening)
                 feedback = np.zeros((2, 6))
                 if step:
                     robot.control_dofs_position(target, arm)
@@ -418,7 +461,9 @@ def _simulate(
                         contacts = _sample_fem(scene, gels, block.base_link)
                     else:
                         points, forces = recorder.sample_contacts()
-                        left, right = [_sensor_pose(finger)[0] for finger in fingers]
+                        left, right = [
+                            _sensor_pose(finger, offset)[0] for finger in fingers
+                        ]
                         mask = (points - (left + right) / 2) @ (left - right) >= 0
                         contacts = [
                             (points[mask], forces[mask]),
@@ -440,7 +485,7 @@ def _simulate(
                 for finger, frames, track, (points, forces) in zip(
                     fingers, finger_frames, tracks, contacts, strict=True
                 ):
-                    origin, rotation = _sensor_pose(finger)
+                    origin, rotation = _sensor_pose(finger, offset)
                     surface = (track[4]() - origin) @ rotation
                     frames.append(
                         (
@@ -497,6 +542,13 @@ def run(
 ) -> dict:
     """Save synchronized Franka, object, and both sensor trajectories."""
     preset = get_sensor(sensor)
+    if (
+        tactile_camera
+        and optics
+        and optics.profile in ("raster", "pathtrace")
+        and optics.plate != preset.housing.plate
+    ):
+        raise ValueError("Physical and optical support plates must match")
     if surface_grid is None and backend == "fem":
         surface_grid = _FEM_SURFACE_GRID
     if surface_grid is not None:
@@ -627,11 +679,15 @@ def run(
                 "gel_volume_m3": preset.gel.volume_m3,
                 "sensor": sensor,
                 "preset_reference": preset.reference,
+                "plate": preset.housing.plate.metadata(preset.gel)
+                if preset.housing.plate
+                else None,
+                "bond_target": "plate" if preset.housing.plate else "housing",
                 "housing": {
                     "center_m": (
                         0.0,
                         preset.housing.center_y_m,
-                        -carrier_thickness / 2,
+                        -carrier_thickness / 2 - preset.housing.plate_depth_m,
                     ),
                     "size_m": (
                         *preset.housing.size_m(preset.gel)[:2],
@@ -641,7 +697,8 @@ def run(
                 "mechanics": backend_info,
                 "mount": {
                     "parent": link,
-                    "translation_m": _FINGER_OFFSET.tolist(),
+                    "translation_m": _bond_offset(preset.housing).tolist(),
+                    "housing_front_translation_m": _FINGER_OFFSET.tolist(),
                     "rotation_matrix": _FINGER_ROTATION.tolist(),
                 },
                 "gel": asdict(preset.gel),

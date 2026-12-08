@@ -10,6 +10,7 @@ from .sensor import (
     GelSpec,
     HousingSpec,
     MarkerGrid,
+    PlateSpec,
 )
 from .tactile_camera import CameraSpec
 
@@ -32,6 +33,28 @@ class SensorSpec:
     camera: CameraSpec
     reference: str
 
+    def __post_init__(self) -> None:
+        """Keep the mechanical stack and both physical renderers in agreement."""
+        if (
+            self.camera.profile in ("raster", "pathtrace")
+            and self.camera.plate != self.housing.plate
+        ):
+            raise ValueError("Sensor housing and optics must share the support plate")
+
+    @property
+    def plate(self) -> PlateSpec | None:
+        """Rigid plate between the housing and the bonded gel, if present."""
+        return self.housing.plate
+
+
+# Keep the original 24 mm backing envelope. The PMMA thickness is provisional.
+_GF225_HOUSING = HousingSpec(
+    overhang_m=0.0005,
+    thickness_m=0.021,
+    overhang_y_m=0.0015,
+    plate=PlateSpec(0.003, 1.49, absorption_m_inv=0.2),
+)
+
 
 SENSORS = {
     "gelsight_mini": SensorSpec(
@@ -39,7 +62,7 @@ SENSORS = {
         MINI_GEL,
         MINI_HOUSING,
         MINI_MARKERS,
-        CameraSpec.from_json(_OPTICS / "gelsight_mini.json"),
+        CameraSpec.from_json(_OPTICS / "gelsight_mini.json", plate=MINI_HOUSING.plate),
         _SOURCE + "gelsight_mini/gsmini_cfg.py",
     ),
     "xense_n1": SensorSpec(
@@ -59,9 +82,9 @@ SENSORS = {
     "gf225": SensorSpec(
         "gf225",
         replace(MINI_GEL, size_m=(0.027, 0.029, 0.002)),
-        HousingSpec(overhang_m=0.0005, thickness_m=0.024, overhang_y_m=0.0015),
+        _GF225_HOUSING,
         MarkerGrid(columns=15, rows=15, margin_m=0.0015),
-        CameraSpec.from_json(_OPTICS / "gf225.json"),
+        CameraSpec.from_json(_OPTICS / "gf225.json", plate=_GF225_HOUSING.plate),
         _SOURCE + "gf225/gf225_cfg.py",
     ),
     "lab_white": SensorSpec(
@@ -100,11 +123,21 @@ def camera_for(
         if sensor == "xense_n1":
             camera = CameraSpec.from_json(_OPTICS / "xense_n1_legacy.json")
         else:
-            camera = replace(camera, profile=sensor, leds=())
+            camera = replace(
+                camera,
+                profile=sensor,
+                leds=(),
+                plate=None,
+                edge_lights=(),
+                mirror_y=False,
+            )
     elif renderer == "analytic":
         camera = replace(
             camera,
             profile="analytic",
+            mirror_y=False,
+            plate=None,
+            edge_lights=(),
             leds=(),
             lights=tuple(
                 replace(light, rgb=(0.33,) * 3) for light in CameraSpec().lights
