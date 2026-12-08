@@ -83,6 +83,16 @@ def _contact_faces(rest: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return selected
 
 
+def _wire_rotations(state: np.lib.npyio.NpzFile) -> np.ndarray:
+    from scipy.spatial.transform import Rotation
+
+    if "indenter_quat_wxyz" in state:
+        return Rotation.from_quat(
+            state["indenter_quat_wxyz"][:, [1, 2, 3, 0]]
+        ).as_matrix()
+    return np.broadcast_to(np.eye(3), (len(state["step"]), 3, 3))
+
+
 def _indenter_wire(
     state: np.lib.npyio.NpzFile,
 ) -> tuple[str, np.ndarray | None, tuple[np.ndarray, ...] | None]:
@@ -170,6 +180,7 @@ def plot_run(
         displacement = state["marker_disp_m"] * 1000
         overlap = state["surface_overlap_m"] * 1000
         shape, centers, wire = _indenter_wire(state)
+        rotations = _wire_rotations(state)
         tactile = state.get("tactile_rgb") if texture is None else None
         camera_rgb = None
         if camera_texture:
@@ -301,7 +312,10 @@ def plot_run(
         if wire is not None and centers is not None:
             view.add_collection3d(
                 Line3DCollection(
-                    [segment + centers[sample] for segment in wire],
+                    [
+                        segment @ rotations[sample].T + centers[sample]
+                        for segment in wire
+                    ],
                     colors="#2689c7",
                     linewidths=0.8,
                     zorder=4,
@@ -477,6 +491,7 @@ def _draw_sensor_panels(
             else markers[0] - displacement[0]
         )
         _, centers, wire = _indenter_wire(state)
+        rotations = _wire_rotations(state)
         wrench = state.get("contact_wrench")
         tactile = state.get("tactile_rgb") if image is None else None
         show_difference = "contact_surface_basis" in state
@@ -579,7 +594,7 @@ def _draw_sensor_panels(
     indenter_artist = None
     if wire is not None and centers is not None:
         indenter_artist = Line3DCollection(
-            [segment + centers[0] for segment in wire],
+            [segment @ rotations[0].T + centers[0] for segment in wire],
             colors="#2689c7",
             linewidths=0.7,
             zorder=4,
@@ -632,7 +647,7 @@ def _draw_sensor_panels(
         geometry_markers.set_data_3d(*markers[sample].T)
         if indenter_artist is not None:
             indenter_artist.set_segments(
-                [segment + centers[sample] for segment in wire]
+                [segment @ rotations[sample].T + centers[sample] for segment in wire]
             )
         motion_faces.set_verts(coords[top_faces, :2])
         motion_faces.set_facecolors(colors)

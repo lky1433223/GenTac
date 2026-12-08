@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 from PIL import Image
+from scipy.spatial.transform import Rotation
 
 from .bench import (
     STAGE_KP,
@@ -19,6 +20,7 @@ from .bench import (
     surface_overlap,
 )
 from .contact import contact_metadata, contact_series, surface_force_map
+from .force_control import ForceControl, summarize_loads
 from .indenters import PRIMITIVES, tool_mesh
 from .markers import bind_markers, bind_surface_markers, contact_face_mask
 from .presets import get_sensor
@@ -33,7 +35,8 @@ BACKENDS = ("fem", "mpm")
 def run(
     output: Path,
     *,
-    depth_m: float,
+    depth_m: float | None = None,
+    control: ForceControl | None = None,
     steps: int,
     save_every: int,
     backend: str = "fem",
@@ -54,6 +57,10 @@ def run(
     release: bool = False,
 ) -> dict:
     """Simulate a fixed, world-aligned sensor and save its surface and marker trajectories."""
+    if control is None and depth_m is None:
+        depth_m = 0.0005
+    if control is not None and (depth_m is not None or slide_m):
+        raise ValueError("Force control does not accept depth or slide targets")
     preset = get_sensor(sensor)
     gel = gel or preset.gel
     markers = markers or preset.markers
@@ -90,6 +97,7 @@ def run(
     state = simulate(
         gel,
         depth_m=depth_m,
+        control=control,
         steps=steps,
         save_every=save_every,
         radius_m=radius_m,
@@ -141,10 +149,20 @@ def run(
         raise RuntimeError("Solver returned non-finite positions")
     top_faces = surface_faces[contact_face_mask(surface_rest, surface_faces)]
     contact_face = np.unique(top_faces)
-    overlap = [
-        surface_overlap(vertices, top_faces, center, radius, shape)
-        for vertices, center in zip(surface_xyz, centers, strict=True)
-    ]
+    if control is not None and shape != "sphere":
+        # Evaluate the existing lower-envelope diagnostic along the actual tool axis.
+        rotation = Rotation.from_quat(
+            state["indenter_quat_wxyz"][:, [1, 2, 3, 0]]
+        ).as_matrix()
+        local = (surface_xyz - centers[:, None, :]) @ rotation
+        overlap = [
+            surface_overlap(v, top_faces, np.zeros(3), radius, shape) for v in local
+        ]
+    else:
+        overlap = [
+            surface_overlap(vertices, top_faces, center, radius, shape)
+            for vertices, center in zip(surface_xyz, centers, strict=True)
+        ]
     max_down = float(
         np.max(surface_rest[None, contact_face, 2] - surface_xyz[:, contact_face, 2])
     )
@@ -203,9 +221,7 @@ def run(
         if gel.crown_m
         else "plane",
         "initial_gap_m": float(
-            state["indenter_target_center"][0, 2]
-            - radius
-            - contact_height(gel, shape, offset_m[1], radius_m)
+            centers[0, 2] - radius - contact_height(gel, shape, offset_m[1], radius_m)
         ),
         "requested_depth_m": depth_m,
         "steps": steps,
@@ -249,7 +265,6 @@ def run(
         marker_xyz_m=markers_xyz,
         marker_disp_m=marker_disp,
         indenter_center_m=centers,
-        indenter_target_center_m=state["indenter_target_center"],
         indenter_velocity_m_s=state["indenter_velocity"],
         indenter_shape=shape,
         indenter_size_m=tool_size,
@@ -268,6 +283,19 @@ def run(
         **loads,
         **({"camera_rgb": state["camera_rgb"]} if capture_camera else {}),
     )
+    if control is not None:
+        extra, report["stage"] = summarize_loads(
+            control, state, reference_m, loads["contact_wrench"]
+        )
+        arrays.update(extra)
+        report["requested_slide_m"] = None
+        report["overlap_axis"] = (
+            "tool local Z (lower envelope only)" if shape != "sphere" else "radial"
+        )
+        report["actual_final_slide_xy_m"] = (centers[-1, :2] - centers[0, :2]).tolist()
+    else:
+        report["stage"]["control"] = "position"
+        arrays["indenter_target_center_m"] = state["indenter_target_center"]
     return _save_run(output, arrays, report, tactile_camera, overwrite)
 
 

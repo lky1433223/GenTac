@@ -18,6 +18,7 @@ from .bench import (
     stage_morph,
     validate_bench,
 )
+from .force_control import ForceControl
 from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
 
 SUBSTEPS = 2
@@ -49,7 +50,8 @@ def _sample_contacts(scene: gs.Scene) -> tuple[NDArray, NDArray]:
 def simulate(
     spec: GelSpec,
     *,
-    depth_m: float,
+    depth_m: float | None,
+    control: ForceControl | None = None,
     steps: int,
     save_every: int,
     radius_m: float,
@@ -146,10 +148,16 @@ def simulate(
             start_z = (
                 contact_height(spec, shape, y0, radius_m)
                 + radius_m
-                + (RELEASE_GAP_M if release else GAP_M)
+                + (RELEASE_GAP_M if release and control is None else GAP_M)
             )
             stage = scene.add_entity(
-                stage_morph(Path(scratch), shape, radius_m, (x0, y0, start_z)),
+                stage_morph(
+                    Path(scratch),
+                    shape,
+                    radius_m,
+                    (x0, y0, start_z),
+                    free=control is not None,
+                ),
                 material=gs.materials.Rigid(coup_friction=spec.friction),
                 surface=gs.surfaces.Default(color=(0.94, 0.58, 0.24, 1.0), smooth=True)
                 if capture_camera
@@ -192,6 +200,7 @@ def simulate(
                 slide_m=slide_m,
                 release=release,
                 start=(x0, y0, start_z),
+                control=control,
             )
         finally:
             scene.destroy()

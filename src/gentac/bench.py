@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from .force_control import HOLD, ForceControl
 from .indenters import PRIMITIVES, TOOLS, lower_samples, tool_mesh
 from .sensor import GelSpec, make_tapered_housing
 
@@ -22,7 +23,7 @@ STAGE_LINK_MASS_KG = 0.02
 SHAPES = tuple(TOOLS)
 
 
-def stage_urdf(radius_m: float, shape: str = "sphere") -> str:
+def stage_urdf(radius_m: float, shape: str = "sphere", *, free: bool = False) -> str:
     """Build a slide whose tool datum lies one nominal radius above the tip."""
     if shape not in SHAPES:
         raise ValueError(f"Unknown indenter shape: {shape}")
@@ -33,20 +34,22 @@ def stage_urdf(radius_m: float, shape: str = "sphere") -> str:
         "cylinder": f'<cylinder radius="{radius_m}" length="{d}"/>',
     }.get(shape, '<mesh filename="tool.obj"/>')
     mr2 = STAGE_LINK_MASS_KG * radius_m**2
-    # Both joints are prismatic. Non-primitive tools retain the carriage
-    # reference inertia, which cannot affect these translational DOFs.
+    # Approximate non-primitive tools by a uniform reference cube at the datum.
     inertia = {"sphere": 0.4, "box": 2 / 3, "cylinder": 7 / 12}.get(shape, 2 / 3) * mr2
     inertia_z = 0.5 * mr2 if shape == "cylinder" else inertia
+    tool = f"""<link name="indenter">
+        <inertial><mass value="{STAGE_LINK_MASS_KG}"/><inertia ixx="{inertia}" iyy="{inertia}" izz="{inertia_z}" ixy="0" ixz="0" iyz="0"/></inertial>
+        <visual><geometry>{geometry}</geometry></visual>
+        <collision><geometry>{geometry}</geometry></collision>
+      </link>"""
+    if free:
+        return f'<robot name="free_tool">{tool}</robot>'
     return f"""<robot name="indentation_stage">
       <link name="base"/>
       <link name="carriage">
         <inertial><mass value="{STAGE_LINK_MASS_KG}"/><inertia ixx="1e-6" iyy="1e-6" izz="1e-6" ixy="0" ixz="0" iyz="0"/></inertial>
       </link>
-      <link name="indenter">
-        <inertial><mass value="{STAGE_LINK_MASS_KG}"/><inertia ixx="{inertia}" iyy="{inertia}" izz="{inertia_z}" ixy="0" ixz="0" iyz="0"/></inertial>
-        <visual><geometry>{geometry}</geometry></visual>
-        <collision><geometry>{geometry}</geometry></collision>
-      </link>
+      {tool}
       <joint name="slide_x" type="prismatic">
         <parent link="base"/><child link="carriage"/><axis xyz="1 0 0"/>
         <limit lower="-1" upper="1" effort="{STAGE_MAX_FORCE_N}" velocity="1"/>
@@ -59,7 +62,12 @@ def stage_urdf(radius_m: float, shape: str = "sphere") -> str:
 
 
 def stage_morph(
-    directory: Path, shape: str, radius: float, position: tuple[float, float, float]
+    directory: Path,
+    shape: str,
+    radius: float,
+    position: tuple[float, float, float],
+    *,
+    free: bool = False,
 ) -> Any:
     """Load the identical unmodified surface for collision and display."""
     import genesis as gs
@@ -69,8 +77,8 @@ def stage_morph(
     if shape not in PRIMITIVES:
         tool_mesh(shape, radius).export(directory / "tool.obj", digits=12)
         options.update(convexify=False, decimate=False, watertighten=None)
-    path.write_text(stage_urdf(radius, shape), encoding="utf-8")
-    return gs.morphs.URDF(file=str(path), pos=position, fixed=True, **options)
+    path.write_text(stage_urdf(radius, shape, free=free), encoding="utf-8")
+    return gs.morphs.URDF(file=str(path), pos=position, fixed=not free, **options)
 
 
 def _smooth_ramp(phase: float) -> float:
@@ -103,7 +111,7 @@ def contact_height(spec: GelSpec, shape: str, y: float, radius: float) -> float:
 
 def validate_bench(
     spec: GelSpec,
-    depth_m: float,
+    depth_m: float | None,
     steps: int,
     save_every: int,
     radius_m: float,
@@ -119,9 +127,11 @@ def validate_bench(
         raise ValueError("The fixed bench supports a bottom bonded face")
     if steps < 2 or save_every < 1:
         raise ValueError("Use at least two steps and a positive save interval")
-    if not np.isfinite((depth_m, radius_m)).all():
-        raise ValueError("Indentation and tool radius must be finite")
-    if not 0 < depth_m < min(float(spec.height_at(offset_m[1])), radius_m):
+    if not np.isfinite(radius_m) or radius_m <= 0:
+        raise ValueError("Tool radius must be finite and positive")
+    if depth_m is not None and not 0 < depth_m < min(
+        float(spec.height_at(offset_m[1])), radius_m
+    ):
         raise ValueError(
             "Indentation must be positive and smaller than the gel thickness and tool half-height"
         )
@@ -268,24 +278,59 @@ def run_stage(
     sample_contacts: Callable[[], tuple[np.ndarray, np.ndarray]],
     steps: int,
     save_every: int,
-    depth_m: float,
+    depth_m: float | None,
     slide_m: float,
     release: bool,
     start: tuple[float, float, float],
+    control: ForceControl | None = None,
 ) -> dict[str, np.ndarray]:
     """Drive the same stage and sample the same physical instants on both backends."""
     tool = stage.get_link("indenter")
-    dofs = [stage.get_joint(name).dofs_idx_local[0] for name in ("slide_x", "slide_z")]
-    stage.set_dofs_kp([STAGE_KP] * 2, dofs)
-    stage.set_dofs_kv([STAGE_KV] * 2, dofs)
-    stage.set_dofs_force_range([-STAGE_MAX_FORCE_N] * 2, [STAGE_MAX_FORCE_N] * 2, dofs)
+    if control is not None:
+        mass = float(tool.get_mass().item())
+        weight = mass * control.gravity_m_s2
+        if control.force_n[2] >= weight:
+            raise ValueError("The combined target and weight must press into the gel")
+        commands, quats, angular, quiet = [], [], [], []
+        streak = 0
+        previous = np.zeros(6)
+    else:
+        assert depth_m is not None
+        dofs = [
+            stage.get_joint(name).dofs_idx_local[0] for name in ("slide_x", "slide_z")
+        ]
+        stage.set_dofs_kp([STAGE_KP] * 2, dofs)
+        stage.set_dofs_kv([STAGE_KV] * 2, dofs)
+        stage.set_dofs_force_range(
+            [-STAGE_MAX_FORCE_N] * 2, [STAGE_MAX_FORCE_N] * 2, dofs
+        )
     frames, centers, targets, velocities, frame_steps = [], [], [], [], []
     points, forces, offsets, images = [], [], [0], []
     for step in range(steps + 1):
-        lateral, travel = trajectory(step, steps, depth_m, slide_m, release)
+        if control is not None:
+            command = control.command(step / steps, release)
+            if step:
+                tool.apply_external_wrench(
+                    force=command[:3] - [0.0, 0.0, weight], torque=command[3:]
+                )
+        else:
+            lateral, travel = trajectory(step, steps, depth_m, slide_m, release)
+            if step:
+                stage.control_dofs_position([lateral, -travel], dofs)
         if step:
-            stage.control_dofs_position([lateral, -travel], dofs)
             scene.step()
+        if control is not None:
+            velocity = tool.get_vel().detach().cpu().numpy().reshape(3).copy()
+            omega = tool.get_ang().detach().cpu().numpy().reshape(3).copy()
+            twist = np.r_[velocity, omega]
+            phase = step / steps / (0.7 if release else 1.0)
+            still = (
+                not control.cycles
+                and 0.6 <= phase <= 1.0
+                and HOLD.quiet(twist, previous, STEP_S)
+            )
+            previous = twist
+            streak = streak + 1 if still else 0
         if step % save_every and step != steps:
             continue
         if step:
@@ -295,9 +340,16 @@ def run_stage(
         offsets.append(offsets[-1] + (len(xyz) if step else 0))
         frames.append(sample_positions() if step else rest)
         centers.append(tool.get_pos().detach().cpu().numpy().reshape(3).copy())
-        targets.append(np.asarray(start) + [lateral, 0, -travel])
-        vx, vz = stage.get_dofs_velocity(dofs).detach().cpu().numpy().reshape(2)
-        velocities.append([vx, 0, vz])
+        if control is not None:
+            commands.append(command)
+            quats.append(tool.get_quat().detach().cpu().numpy().reshape(4).copy())
+            velocities.append(velocity)
+            angular.append(omega)
+            quiet.append(streak >= HOLD.consecutive_steps)
+        else:
+            targets.append(np.asarray(start) + [lateral, 0, -travel])
+            vx, vz = stage.get_dofs_velocity(dofs).detach().cpu().numpy().reshape(2)
+            velocities.append([vx, 0, vz])
         frame_steps.append(step)
         if camera is not None:
             images.append(np.asarray(camera.render(rgb=True)[0]).copy())
@@ -310,9 +362,18 @@ def run_stage(
         "contact_points_m": np.concatenate(points),
         "contact_forces_n": np.concatenate(forces),
         "indenter_center": np.stack(centers),
-        "indenter_target_center": np.stack(targets),
         "indenter_velocity": np.asarray(velocities),
     }
+    if control is not None:
+        state.update(
+            command_wrench=np.stack(commands),
+            indenter_quat_wxyz=np.stack(quats),
+            indenter_angular_velocity_rad_s=np.stack(angular),
+            quiet_hold=np.asarray(quiet),
+            tool_mass_kg=np.asarray(mass),
+        )
+    else:
+        state["indenter_target_center"] = np.stack(targets)
     if not all(np.isfinite(array).all() for array in state.values()):
         raise RuntimeError("The bench produced non-finite readings")
     if (

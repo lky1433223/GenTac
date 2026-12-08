@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from gentac.bench import SHAPES
+from gentac.force_control import ForceControl
 from gentac.indentation import (
     BACKENDS,
     DEFAULT_RADIUS_M,
@@ -24,9 +25,24 @@ def main() -> None:
         action="store_true",
         help="Capture the Genesis camera and render the synchronized four-panel video",
     )
-    parser.add_argument("--depth-mm", type=float, default=0.5)
+    parser.add_argument("--control", choices=("position", "force"), default="position")
+    parser.add_argument("--force-n", type=float, nargs=3, metavar=("FX", "FY", "FZ"))
+    parser.add_argument("--torque-nm", type=float, nargs=3, metavar=("MX", "MY", "MZ"))
     parser.add_argument(
-        "--slide-mm", type=float, default=0.0, help="Signed X travel after indentation"
+        "--load-cycles",
+        type=int,
+        help="Cosine cycles during the full-load phase (dynamic only)",
+    )
+    parser.add_argument(
+        "--gravity-m-s2",
+        type=float,
+        help="Downward gravity on the free tool only (default 0)",
+    )
+    parser.add_argument(
+        "--depth-mm", type=float, help="Position mode depth (default 0.5 mm)"
+    )
+    parser.add_argument(
+        "--slide-mm", type=float, help="Signed X travel after indentation"
     )
     parser.add_argument("--radius-mm", type=float, default=DEFAULT_RADIUS_M * 1_000)
     parser.add_argument(
@@ -68,7 +84,7 @@ def main() -> None:
     parser.add_argument(
         "--release",
         action="store_true",
-        help="Withdraw in the final 30%% of the trajectory",
+        help="Withdraw or ramp force commands to zero in the final 30%% of the trajectory",
     )
     parser.add_argument(
         "--renderer",
@@ -80,6 +96,20 @@ def main() -> None:
         "--texture", type=Path, help="Material image mapped to the resting gel surface"
     )
     args = parser.parse_args()
+    if args.control == "force":
+        if (
+            args.force_n is None
+            or args.depth_mm is not None
+            or args.slide_mm is not None
+        ):
+            parser.error(
+                "Force mode requires --force-n and excludes --depth-mm and --slide-mm"
+            )
+    elif any(
+        x is not None
+        for x in (args.force_n, args.torque_nm, args.gravity_m_s2, args.load_cycles)
+    ):
+        parser.error("Load options require --control force")
     if (
         args.texture or args.optics or args.renderer or args.spp is not None
     ) and not args.tactile_camera:
@@ -101,8 +131,16 @@ def main() -> None:
             backend=args.backend,
             sensor=args.sensor,
             shape=args.shape,
-            depth_m=args.depth_mm / 1_000,
-            slide_m=args.slide_mm / 1_000,
+            depth_m=None if args.depth_mm is None else args.depth_mm / 1000,
+            slide_m=(args.slide_mm or 0.0) / 1000,
+            control=ForceControl(
+                tuple(args.force_n),
+                tuple(args.torque_nm or (0.0, 0.0, 0.0)),
+                args.gravity_m_s2 or 0.0,
+                args.load_cycles or 0,
+            )
+            if args.control == "force"
+            else None,
             steps=args.steps,
             save_every=args.save_every,
             radius_m=args.radius_mm / 1_000,
@@ -121,6 +159,13 @@ def main() -> None:
             plot_combined_video(output, overwrite=args.overwrite)
     except (ValueError, OSError, RuntimeError) as exc:
         parser.error(str(exc))
+    if args.control == "force":
+        stage = report["stage"]
+        print(
+            f"Quasi-static samples: {stage['hold_samples']}. Wrench RMSE (N, N m): {stage['rmse']}"
+            if stage["hold_samples"]
+            else "No quasi-static samples. Contact GT unavailable."
+        )
     if report["surface_diagnostics"]["max_nonpositive_xy_faces"]:
         print(
             "Warning: the reconstructed surface folded in XY; inspect run.json and surface_xyz_m."

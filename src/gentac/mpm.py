@@ -29,6 +29,7 @@ from .bench import (
     stage_morph,
     validate_bench,
 )
+from .force_control import ForceControl
 from .sensor import MINI_HOUSING, GelSpec, HousingSpec, make_gel_mesh
 
 BOND_STIFFNESS_N_M = 5_000.0
@@ -336,7 +337,8 @@ def install_contact_recorder(scene: gs.Scene) -> ContactRecorder:
 def simulate(
     spec: GelSpec,
     *,
-    depth_m: float,
+    depth_m: float | None,
+    control: ForceControl | None = None,
     steps: int,
     save_every: int,
     radius_m: float,
@@ -354,7 +356,7 @@ def simulate(
     start_z = (
         contact_height(spec, shape, y0, radius_m)
         + radius_m
-        + (RELEASE_GAP_M if release else GAP_M)
+        + (RELEASE_GAP_M if release and control is None else GAP_M)
     )
     substeps = mpm_substeps(spec)
     padding = 7 * _particle_size(spec)
@@ -397,7 +399,13 @@ def simulate(
             gel = add_gel(scene, spec, Path(scratch) / "gel.obj")
             softness = 0.15 * _particle_size(spec)
             stage = scene.add_entity(
-                stage_morph(Path(scratch), shape, radius_m, (x0, y0, start_z)),
+                stage_morph(
+                    Path(scratch),
+                    shape,
+                    radius_m,
+                    (x0, y0, start_z),
+                    free=control is not None,
+                ),
                 material=gs.materials.Rigid(
                     coup_friction=spec.friction, coup_softness=softness
                 ),
@@ -437,6 +445,7 @@ def simulate(
                 slide_m=slide_m,
                 release=release,
                 start=(x0, y0, start_z),
+                control=control,
             )
         finally:
             scene.destroy()

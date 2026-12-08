@@ -59,10 +59,25 @@ uv run --frozen python scripts/run_grasp.py --sensor xense_n1 --backend mpm --st
 
 `--depth-mm` 控制压头的目标压入量，默认 0.5 mm。`--radius-mm` 和 `--hydroelastic-modulus-pa` 分别设置压头名义半径和仅 FEM 可用的 SAP 凝胶接触模量，默认 3 mm 和 2 MPa。`--steps` 和 `--save-every` 控制仿真与采样。每次运行写入独立的 `output/indent-*/`，可用 `--out` 指定目录，已有目录须显式加 `--overwrite` 才能复用。
 
-压头由固定基座上的 X/Z 滑动关节做位置控制。`--slide-mm 1` 会在压入并保持 Z 目标后沿 +X 横拖 1 mm，负值沿 −X，默认 0。接触载荷会影响关节的实际位置。滑台等效质量和控制增益是暂定值，记录在 `run.json`。`state.npz` 保存实际压头基准点 `indenter_center_m`、目标基准点 `indenter_target_center_m` 和实际速度 `indenter_velocity_m_s`。
+默认 `--control position`，压头由固定基座上的 X/Z 滑动关节做位置控制。`--slide-mm 1` 会在压入并保持 Z 目标后沿 +X 横拖 1 mm，负值沿 −X，默认 0。接触载荷会影响关节的实际位置。滑台等效质量和控制增益是暂定值，记录在 `run.json`。`state.npz` 保存实际压头基准点 `indenter_center_m`、目标基准点 `indenter_target_center_m` 和实际速度 `indenter_velocity_m_s`。
 
 - `state.npz` 包含时序 `surface_xyz_m`、共享三角面索引 `surface_faces`、`marker_id`、`marker_xyz_m` 和 `marker_disp_m`。坐标均为传感器局部坐标，单位为米。标记用同一组重心权重跟踪表面材料点。
 - `run.json` 记录材料、挂载、目标深度和诊断结果。`surface_overlap_m` 根据球心到变形后三角表面的最近距离计算，记录与球面的交叠深度。平底压头则以底面网格、边缘及覆盖范围内的顶点估算最大交叠。
+
+### 用已知载荷验证合力与力矩
+
+```bash
+uv run --frozen python scripts/run_bench.py --backend fem --control force --force-n 0 0 -0.05 --steps 120 --save-every 2
+uv run --frozen python scripts/run_bench.py --backend mpm --control force --force-n 0 0 -0.05 --steps 100 --save-every 2
+uv run --frozen python scripts/run_bench.py --control force --shape cylinder --force-n 0.005 0.002 -0.05 --torque-nm 0 0 0.000002 --release --steps 90 --save-every 2
+```
+
+力控使用六自由度刚体。每步在压头质心沿传感器 XYZ 施加力（N）和力矩（N·m），向下为负 Z。不能同时指定 `--depth-mm` 或 `--slide-mm`。可用 `--offset-mm` 改变初始位置，用 `--reference-mm` 改变报告力矩的参考点。自由球头受切向力可能滚动，压头也可能滑出凝胶。要确认滑移或扭转，需检查实际运动。非球压头的交叠沿压头局部 Z 估计，大角度倾翻后底面估计不再可靠。
+
+- 默认全场零重力。`--gravity-m-s2 9.81` 从第一步起仅对压头额外施加向下的 mg，质量取 Genesis 实际值。当前暂定 0.02 kg，自重为 0.1962 N。原始形状按均匀几何计算惯量，复杂网格使用同半尺寸立方体近似，质心设在压头基准点。
+- 加载段前 30% 平滑施加 Z 力，40% 至 60% 加入 XY 力和三轴力矩，余下 40% 保持。`--load-cycles N` 将保持段替换为 N 个余弦加载周期（满载、零载、满载），动态段不评分。`--release` 把加载段压缩到总时长的前 70%，再用 20% 将命令降为零。自重继续作用，卸载不保证离开凝胶。
+- `state.npz` 中 `command_wrench` 是质心处的下发命令。`applied_wrench` 包含自重，力矩为下发力矩加上从参考点指向当前质心的向量与总外力的叉积。第 0 帧为施力前初态。两者与 `contact_wrench` 均按 Fx、Fy、Fz、Mx、My、Mz 排列。另存 `indenter_quat_wxyz` 和 `indenter_angular_velocity_rad_s`，力控没有位置目标。
+- 仅在 `quasistatic_mask` 为真时将外载荷作为准静态参考。满载保持时连续 5 个场景步的线速度、角速度、线加速度和角加速度模长须分别低于 0.0001 m/s、0.1 rad/s、0.05 m/s² 和 50 rad/s²。这些是暂定筛选阈值，独立于存档间隔和待验证的接触读数。保持段若漏报接触仍计入误差。`run.json` 的 `stage` 记录阈值、样本数、漏报数、六分量平均误差（凝胶读数减参考值）和 RMSE。无合格样本时误差为 `null`。单步末子步接触力可能有振荡，准静态筛选不能证明瞬时平衡，也不能给出局部力图真值。
 
 台架采用预设凝胶和刚性外壳。外壳固定于世界系，顶面为传感器的 `z = 0`，凝胶底面固定在外壳上。当前外壳只通过粘接约束支撑凝胶，外壳碰撞关闭。GelSight Mini 的凝胶尺寸与标记行列数参考 UniVTAC 的 TacEx 配置，外壳几何和材料参数为暂定值。
 
