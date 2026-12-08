@@ -1,12 +1,41 @@
 """Run identical sliding commands and synchronize the resulting backend recordings."""
 
-from gentac.dashboard import review
+from _cli import Run, parser
+
 from gentac.recording import destination
-from gentac.workflows import experiment
 
 if __name__ == "__main__":
+    cli = parser(__doc__)
+    args = cli.parse_args()
+    run = Run(args.dry_run)
     root = destination("backends")
-    runs = [
-        experiment("slide", backend=name, output=root / name) for name in ("fem", "mpm")
-    ]
-    review(runs, layout="backend", output=root / "backends.mp4")
+
+    runs = []
+    for backend in ("fem", "mpm"):
+        out = root / backend
+        runs.append(out)
+        run(
+            "scripts/sim_press.py",
+            "--sensor",
+            "gelsight_mini",
+            "--backend",
+            backend,
+            "--shape",
+            "sphere",
+            "--motion",
+            "slide",
+            "--out",
+            out,
+        )
+        run("scripts/render_tactile.py", out, "--renderer", "raster")
+        run("scripts/render_physics.py", out, "--type", "all")
+        run("scripts/review.py", out)
+
+    run(
+        "scripts/review.py",
+        *runs,
+        "--layout",
+        "backend",
+        "--out",
+        root / "backends.mp4",
+    )

@@ -1,6 +1,28 @@
 """Run the slide preset from physics through video review."""
 
-from gentac.workflows import experiment
+from _cli import Run, parser
+
+from gentac.recording import destination
 
 if __name__ == "__main__":
-    experiment("slide")
+    cli = parser(__doc__)
+    args = cli.parse_args()
+    run = Run(args.dry_run)
+    out = destination("slide")
+
+    run(
+        "scripts/sim_press.py",
+        "--sensor",
+        "gelsight_mini",
+        "--backend",
+        "fem",
+        "--shape",
+        "sphere",
+        "--motion",
+        "slide",
+        "--out",
+        out,
+    )
+    run("scripts/render_tactile.py", out, "--renderer", "raster")
+    run("scripts/render_physics.py", out, "--type", "all")
+    run("scripts/review.py", out)

@@ -1,16 +1,32 @@
 """Press a star into the lab's four-sided white-light sensor."""
 
-from argparse import ArgumentParser
 from pathlib import Path
 
-from gentac.workflows import experiment
+from _cli import Run, parser
+
+from gentac.recording import destination
 
 if __name__ == "__main__":
-    parser = ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--texture",
-        type=Path,
-        help="Replace the built-in texture with your own sRGB image",
+    cli = parser(__doc__)
+    cli.add_argument("--texture", type=Path, help="Use your own sRGB image")
+    args = cli.parse_args()
+    run = Run(args.dry_run)
+    out = destination("slide")
+
+    run(
+        "scripts/sim_press.py",
+        "--sensor",
+        "lab_white",
+        "--backend",
+        "fem",
+        "--shape",
+        "star",
+        "--motion",
+        "slide",
+        "--out",
+        out,
     )
-    args = parser.parse_args()
-    experiment("slide", shape="star", sensor="lab_white", texture=args.texture)
+    texture = ["--texture", args.texture] if args.texture else []
+    run("scripts/render_tactile.py", out, "--renderer", "raster", *texture)
+    run("scripts/render_physics.py", out, "--type", "all")
+    run("scripts/review.py", out)

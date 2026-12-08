@@ -1,15 +1,33 @@
 """Run all 14 UniVTAC-inspired probes, with separate results per shape."""
 
+from _cli import Run, parser
+
 from gentac.indenters import UNIVTAC
 from gentac.recording import ROOT, destination
-from gentac.workflows import experiment
 
 if __name__ == "__main__":
+    cli = parser(__doc__)
+    args = cli.parse_args()
+    run = Run(args.dry_run)
     root = destination("shapes")
+
     for shape in UNIVTAC:
-        experiment(
+        out = root / shape
+        run(
+            "scripts/sim_press.py",
+            "--sensor",
+            "gelsight_mini",
+            "--backend",
+            "fem",
+            "--shape",
+            shape,
+            "--config",
+            ROOT / "configs/collection.yaml",
+            "--motion",
             "press",
-            shape=shape,
-            output=root / shape,
-            config=ROOT / "configs/collection.yaml",
+            "--out",
+            out,
         )
+        run("scripts/render_tactile.py", out, "--renderer", "raster")
+        run("scripts/render_physics.py", out, "--type", "all")
+        run("scripts/review.py", out)

@@ -1,11 +1,35 @@
 """Run identical sliding commands and synchronize the resulting sensor recordings."""
 
-from gentac.dashboard import review
+from _cli import Run, parser
+
 from gentac.presets import SENSORS
 from gentac.recording import destination
-from gentac.workflows import experiment
 
 if __name__ == "__main__":
+    cli = parser(__doc__)
+    args = cli.parse_args()
+    run = Run(args.dry_run)
     root = destination("sensors")
-    runs = [experiment("slide", sensor=name, output=root / name) for name in SENSORS]
-    review(runs, layout="sensor", output=root / "sensors.mp4")
+
+    runs = []
+    for sensor in SENSORS:
+        out = root / sensor
+        runs.append(out)
+        run(
+            "scripts/sim_press.py",
+            "--sensor",
+            sensor,
+            "--backend",
+            "fem",
+            "--shape",
+            "sphere",
+            "--motion",
+            "slide",
+            "--out",
+            out,
+        )
+        run("scripts/render_tactile.py", out, "--renderer", "raster")
+        run("scripts/render_physics.py", out, "--type", "all")
+        run("scripts/review.py", out)
+
+    run("scripts/review.py", *runs, "--layout", "sensor", "--out", root / "sensors.mp4")

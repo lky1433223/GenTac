@@ -1,6 +1,26 @@
 """Run the lift preset from physics through video review."""
 
-from gentac.workflows import experiment
+from _cli import Run, parser
+
+from gentac.recording import destination
 
 if __name__ == "__main__":
-    experiment("lift")
+    cli = parser(__doc__)
+    args = cli.parse_args()
+    run = Run(args.dry_run)
+    out = destination("lift")
+
+    run(
+        "scripts/sim_grasp.py",
+        "--sensor",
+        "gelsight_mini",
+        "--backend",
+        "fem",
+        "--motion",
+        "lift",
+        "--out",
+        out,
+    )
+    run("scripts/render_tactile.py", out, "--renderer", "raster")
+    run("scripts/render_physics.py", out, "--type", "all")
+    run("scripts/review.py", out)
