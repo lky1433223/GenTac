@@ -150,14 +150,19 @@ def add_plate(
 def edge_samples(
     camera: "CameraSpec", span: NDArray, points: NDArray
 ) -> Iterator[tuple[NDArray, tuple[float, float, float], NDArray, NDArray]]:
-    """Integrate each aperture by 3 x 2 midpoint samples for direct raster lighting."""
+    """Integrate each aperture on its own uniform grid of equal-area cells."""
     plate = camera.plate
     np_, ng = plate.ior, camera.ior
     z = points[:, 2]
     for led in camera.edge_lights:
         center, axis, tangent = led.frame(span, plate.thickness_m)
-        for u in (-1 / 3, 0.0, 1 / 3):
-            for v in (-0.25, 0.25):
+        nx, ny = camera.edge_grid(led)
+        # RGB is integrated over the aperture, independent of sampling density.
+        weight = 1e-4 / (nx * ny)
+        for i in range(nx):
+            u = (2 * i + 1 - nx) / (2 * nx)
+            for j in range(ny):
+                v = (2 * j + 1 - ny) / (2 * ny)
                 pos = center + tangent * (led.width_m * u) + [0, 0, led.height_m * v]
                 xy = pos[:2] - points[:, :2]
                 radius = np.maximum(np.linalg.norm(xy, axis=1), 1e-14)
@@ -186,10 +191,6 @@ def edge_samples(
                 loss = (plate.absorption_m_inv + plate.scattering_m_inv) * depth / cp
                 loss += (camera.absorption_m_inv + camera.scattering_m_inv) * z / cg
                 intensity = (
-                    emit
-                    * spread
-                    * fresnel(np_, ng, cp, cg)
-                    * np.exp(-loss)
-                    * (1e-4 / 6)
+                    emit * spread * fresnel(np_, ng, cp, cg) * np.exp(-loss) * weight
                 )
                 yield pos, led.rgb, light, intensity

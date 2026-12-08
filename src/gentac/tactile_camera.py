@@ -5,7 +5,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from io import BytesIO
-from numbers import Integral
+from math import ceil
+from numbers import Integral, Real
 from pathlib import Path
 
 import numpy as np
@@ -138,6 +139,8 @@ class CameraSpec:
     leds: tuple[Led, ...] = ()
     plate: PlateSpec | None = None
     edge_lights: tuple[EdgeLight, ...] = ()
+    edge_sample_pitch_m: float = 0.001
+    edge_samples_wh: tuple[int, int] | None = None
     mirror_y: bool = False
     profile: str = "analytic"
     marker_reflectance: float = 0.0
@@ -167,6 +170,26 @@ class CameraSpec:
         """Reject camera settings that cannot produce a valid image."""
         if not isinstance(self.mirror_y, bool):
             raise TypeError("mirror_y must be a boolean")
+        pitch = self.edge_sample_pitch_m
+        if (
+            isinstance(pitch, bool)
+            or not isinstance(pitch, Real)
+            or not np.isfinite(pitch)
+            or pitch <= 0
+        ):
+            raise ValueError("edge_sample_pitch_m must be finite and positive")
+        counts = self.edge_samples_wh
+        if counts is not None:
+            if (
+                not isinstance(counts, (list, tuple))
+                or len(counts) != 2
+                or any(
+                    isinstance(n, bool) or not isinstance(n, Integral) or n < 1
+                    for n in counts
+                )
+            ):
+                raise ValueError("edge_samples_wh requires two positive integers")
+            object.__setattr__(self, "edge_samples_wh", tuple(map(int, counts)))
         if any(
             isinstance(size, bool) or not isinstance(size, Integral) or size < 1
             for size in (self.width_px, self.height_px)
@@ -302,6 +325,13 @@ class CameraSpec:
             raise ValueError(
                 "texture_has_markers requires true or false and a texture if true"
             )
+
+    def edge_grid(self, light: EdgeLight) -> tuple[int, int]:
+        """Return midpoint counts across the width and height of one emitter."""
+        if self.edge_samples_wh is not None:
+            return self.edge_samples_wh
+        pitch = self.edge_sample_pitch_m
+        return max(1, ceil(light.width_m / pitch)), max(1, ceil(light.height_m / pitch))
 
     @classmethod
     def from_json(
@@ -766,6 +796,9 @@ def render_tactile(
         marker_uv[..., 1] = height - marker_uv[..., 1]
     depth = np.stack(depth_frames)
     settings = asdict(camera)
+    if not camera.plate or camera.profile != "raster":
+        settings.pop("edge_sample_pitch_m")
+        settings.pop("edge_samples_wh")
     if not camera.plate:
         settings.pop("plate")
         settings.pop("edge_lights")
@@ -821,6 +854,15 @@ def render_tactile(
             },
             "marker_diameter_m": camera.marker_diameter_m,
             "settings": settings,
+            **(
+                {
+                    "edge_grids_wh": {
+                        led.edge: camera.edge_grid(led) for led in camera.edge_lights
+                    }
+                }
+                if camera.plate and camera.profile == "raster"
+                else {}
+            ),
             "z_buffer_frames": overlap_frames,
             "texture_size_px": [texture.shape[1], texture.shape[0]],
             "texture_bounds_m": [
