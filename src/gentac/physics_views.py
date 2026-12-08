@@ -288,6 +288,23 @@ def _extent(xyz):
     return _bounds(points.min(0), points.max(0))
 
 
+def _force_arrow(draw, center, vector):
+    """Center a linear-scale arrow on the cell, in supersampled screen pixels."""
+    length = np.linalg.norm(vector)
+    direction = vector / length
+    head = min(14, 0.42 * length)
+    tip = center + vector / 2
+    neck = tip - head * direction
+    wing = np.array((-direction[1], direction[0])) * head * 0.52
+    color = "#fff5bc"
+    draw.line(
+        [tuple(center - vector / 2), tuple(neck + direction)],
+        fill=color,
+        width=min(5, max(1, round(length / 9))),
+    )
+    draw.polygon([tuple(tip), tuple(neck + wing), tuple(neck - wing)], fill=color)
+
+
 class _SensorView:
     def __init__(self, report, data):
         self.report = report
@@ -306,7 +323,6 @@ class _SensorView:
         self.time = data["time_s"]
         self.bottom = None
         self.edges = None
-        self.force_peak = None
         self.wrench_limits = None
         self.marker_gain = 1.0
         self.surface_extent = (
@@ -333,7 +349,21 @@ class _SensorView:
             )
         if "contact_force_map_n" in data:
             force = data["contact_force_map_n"]
-            self.force_peak = max(float(np.linalg.norm(force, axis=-1).max()), 1e-12)
+            self.z_peak = float(np.abs(force[..., 2]).max())
+            self.xy_peak = float(np.linalg.norm(force[..., :2], axis=-1).max())
+            # Keep the same crop for all frames, including before and after contact.
+            rows, cols = np.nonzero(np.any(force != 0, axis=(0, 3)))
+            ny, nx = force.shape[1:3]
+            self.force_rows = (
+                slice(max(0, rows.min() - 2), min(ny, rows.max() + 3))
+                if rows.size
+                else slice(0, ny)
+            )
+            self.force_cols = (
+                slice(max(0, cols.min() - 2), min(nx, cols.max() + 3))
+                if cols.size
+                else slice(0, nx)
+            )
         if "contact_wrench" in data:
             wrench = data["contact_wrench"]
             self.wrench_limits = (
@@ -476,33 +506,64 @@ class _SensorView:
         self._note(draw, rect, label)
 
     def _force(self, canvas, draw, rect, index, view):
-        force = self.data["contact_force_map_n"][index]
-        fields = (*force.transpose((2, 0, 1)), np.linalg.norm(force, axis=-1))
+        field = self.data["contact_force_map_n"][index]
+        ny, nx = field.shape[:2]
+        sx, sy = self.report.get("gel", {}).get("size_m", (nx, ny))[:2]
+        # Flip row order for screen coordinates. Vector lengths use one isotropic scale.
+        force = field[self.force_rows, self.force_cols][::-1]
+        rows, cols = force.shape[:2]
         x, y, w, h = rect
-        block_w, block_h = w / 2, h / 2
-        for channel, (title, values) in enumerate(
-            zip(("Fx", "Fy", "Fz", "|F|"), fields, strict=True)
-        ):
-            left, top = x + channel % 2 * block_w, y + channel // 2 * block_h
-            t = np.clip(values[::-1] / self.force_peak, -1, 1)
-            shade = np.where(t[..., None] < 0, (87, 167, 254), (255, 152, 78))
-            mix = np.abs(t)[..., None]
-            pixels = (np.array((19, 39, 54)) * (1 - mix) + shade * mix).astype(np.uint8)
-            image = Image.fromarray(pixels)
-            image.thumbnail((int(block_w) - 28, int(block_h) - 43))
-            scale = min((block_w - 28) / image.width, (block_h - 43) / image.height)
-            image = image.resize(
-                (int(image.width * scale), int(image.height * scale)),
-                Image.Resampling.NEAREST,
+        scale = min((w - 36) / (cols * sx / nx), (h - 100) / (rows * sy / ny))
+        width = round(scale * cols * sx / nx)
+        height = round(scale * rows * sy / ny)
+        left = x + (w - width) // 2
+        top = y + (h - height) // 2
+        dx, dy = width / cols, height / rows
+        length = min(72, min(dx, dy) * 0.94)
+
+        z = force[..., 2] / (self.z_peak or 1.0)
+        shade = np.where(z[..., None] < 0, (45, 131, 225), (239, 131, 59))
+        base = np.array((13, 27, 40))
+        pixels = base + (shade - base) * np.abs(z[..., None])
+        image = Image.fromarray(pixels.astype(np.uint8)).resize(
+            (width, height), Image.Resampling.NEAREST
+        )
+        canvas.paste(image, (left, top))
+        draw.rectangle((left - 1, top - 1, left + width, top + height), outline=GRID)
+
+        # Draw on an enlarged transparent layer so small arrowheads remain legible.
+        overlay = Image.new("RGBA", (2 * w, 2 * h))
+        pen = ImageDraw.Draw(overlay)
+        vectors = force[..., :2] * (length / (self.xy_peak or 1.0)) * (1, -1)
+        for row, col in np.argwhere(np.linalg.norm(vectors, axis=-1) >= 0.5):
+            center = np.array((left - x + (col + 0.5) * dx, top - y + (row + 0.5) * dy))
+            _force_arrow(pen, center * 2, vectors[row, col] * 2)
+        if self.xy_peak:
+            _force_arrow(
+                pen, np.array((2 * (w - 206) - length, 46)), np.array((2 * length, 0))
             )
-            canvas.paste(
-                image, (int(left + (block_w - image.width) / 2), int(top + 32))
-            )
-            _text(draw, (left + 16, top + 9), title, 15)
+        overlay = overlay.resize((w, h), Image.Resampling.LANCZOS)
+        canvas.paste(overlay, (x, y), overlay)
+        _text(
+            draw,
+            (x + 14, y + 22),
+            f"Fz   ±{self.z_peak * 1000:.3g} mN/cell",
+            15,
+            INK,
+            "lm",
+        )
+        _text(
+            draw,
+            (x + w - 14, y + 22),
+            f"Fxy   {self.xy_peak * 1000:.3g} mN/cell",
+            15,
+            INK,
+            "rm",
+        )
         self._note(
             draw,
             rect,
-            f"+X right · +Y up · Blue negative · Orange positive   ·   Full scale {self.force_peak:.3g} N/cell",
+            f"Blue −Z   ·   Orange +Z   ·   +X right, +Y up   ·   {cols} × {rows} of {nx} × {ny} cells",
         )
 
     def _wrench(self, canvas, draw, rect, index, view):
@@ -635,6 +696,21 @@ class PhysicsViews:
         }
         self.bench = None if fingers else _SensorView(report, arrays)
         self.local_views = list(self.fingers.values()) if fingers else [self.bench]
+        if self.fingers and all(v.available("force") for v in self.local_views):
+            # Match both the spatial window and the force scales across fingers.
+            views = self.local_views
+            limits = (max(v.z_peak for v in views), max(v.xy_peak for v in views))
+            rows = slice(
+                min(v.force_rows.start for v in views),
+                max(v.force_rows.stop for v in views),
+            )
+            cols = slice(
+                min(v.force_cols.start for v in views),
+                max(v.force_cols.stop for v in views),
+            )
+            for sensor in views:
+                sensor.z_peak, sensor.xy_peak = limits
+                sensor.force_rows, sensor.force_cols = rows, cols
         self.time = arrays["time_s"]
         self.camera = arrays.get("camera_rgb")
         self.robot = self._load_robot()

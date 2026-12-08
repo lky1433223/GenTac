@@ -85,12 +85,14 @@ python scripts/review.py output/slide01 --panels scene tactile force physics --o
 | `scene` | 从存档几何、位姿和表面重建外部视角，旧存档有原生相机帧时优先使用原画面 |
 | `physics` | FEM 四面体边或 MPM 实际粒子，叠加接触物体，需 full |
 | `surface` | 变形网格与 Z 方向位移 |
-| `force` | 每格 Fx、Fy、Fz 和合力大小 |
+| `force` | Fz 热力图叠加 (Fx, Fy) 切向力箭头 |
 | `wrench` | 合力与力矩时间曲线 |
 | `marker` | 材料点位移 |
 | `contact` | 接触点及接触力 |
 | `trajectory` | 刚体运动轨迹 |
 | `bond` | 粘接面相对静止位置的偏移 |
+
+`force` 与 Review 的同名面板共用一张图。蓝色表示负 Z（平板受压），橙色表示正 Z。箭头以网格中心为中点，向右为 +X，向上为 +Y，长度与每格 XY 合力大小成正比。顶部标注色阶上限和参考箭头对应的力（mN/格）。画面按整段记录的接触范围固定裁切，左右指共用量程。不同实验的量程可能不同。曲面传感器也使用传感器局部 XYZ 轴。
 
 可选多个类型，默认 `all` 输出当前存档支持的类型。三维视图可选 `--view perspective/top/side/section`（默认 perspective 为透视投影），剖面用于内部离散检查。`--frame` 是从 0 开始的样本索引。新存档的场景回放使用离线几何投影与着色，不调用 Genesis 原生相机，外观与原生光照会有差异。
 
