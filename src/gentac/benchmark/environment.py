@@ -354,6 +354,8 @@ class Environment:
     def reset(self) -> None:
         """Replay the same sampled scene in the live viewer."""
         self.scene.reset()
+        if isinstance(self.feedback, ForceFeedback):
+            self.feedback.drive_n = None
         self.task = replace(self._initial_task)
         self.history.clear()
         self.actions.clear()
@@ -388,8 +390,22 @@ class Environment:
         """Measured arm and finger positions, including contact displacement."""
         return grasp._numpy(self.robot.get_qpos())
 
-    def set_expert_target(self, action: np.ndarray, velocity: np.ndarray) -> None:
-        """Mirror UniVTAC's forced joint write once per dense expert command."""
+    def set_expert_target(
+        self, action: np.ndarray, velocity: np.ndarray, phase: str
+    ) -> None:
+        """Keep force-driven fingers free to move while writing arm targets."""
+        if isinstance(self.feedback, ForceFeedback):
+            self.feedback.adjust_drive(phase, action[7] - self.qpos[7])
+            if self.feedback.drive_n is not None:
+                self.command = np.r_[action[:7], self.qpos[7:]]
+                self.robot.set_dofs_position(action[:7], self.arm, zero_velocity=False)
+                self.robot.control_dofs_position_velocity(
+                    action[:7], velocity[:7], self.arm
+                )
+                self.robot.control_dofs_force(
+                    np.full(2, -self.feedback.drive_n), self.digits
+                )
+                return
         self.command = np.r_[action, action[7]]
         self.robot.set_qpos(self.command, zero_velocity=False)
         self.robot.control_dofs_position_velocity(
@@ -406,6 +422,8 @@ class Environment:
             raise ValueError(
                 "Expected seven joint targets and finger position in [0, .04] m"
             )
+        if isinstance(self.feedback, ForceFeedback):
+            self.feedback.drive_n = None
         self.command = np.r_[action, action[7]]
         self.robot.control_dofs_position(self.command[:7], self.arm)
         self.robot.control_dofs_position(self.command[7:], self.digits)
@@ -499,6 +517,8 @@ class Environment:
         }
         if isinstance(self.feedback, ForceFeedback):
             row["grip_loads_n"] = self.feedback.loads_n()
+            row["grip_force_mode"] = self.feedback.drive_n is not None
+            row["grip_drive_n"] = self.feedback.drive_n or 0.0
         if self.cameras:
             tcp = self.tcp
             self.wrist.set_pose(

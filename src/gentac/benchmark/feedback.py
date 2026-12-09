@@ -14,7 +14,12 @@ if TYPE_CHECKING:
 class ForceFeedback:
     """Measure the manipulated object's opening force on each Panda finger."""
 
+    # Per-finger drive for rigid previews, not a measured UniVTAC force.
+    GRIP_N = 3.0
+    ROTATION_STEP_N = 0.2  # 0.1 mm at the Panda finger gain of 2000 N/m.
+
     def __init__(self, env: "Environment") -> None:
+        self.drive_n: float | None = None
         object_links = {link.idx for link in env.actors[0].links}
         ignored = tuple(
             link.idx
@@ -37,11 +42,22 @@ class ForceFeedback:
         return np.array([max(0.0, float(sensor.read()[1])) for sensor in self.sensors])
 
     def close_step_m(self) -> float | None:
-        """Stop at 3 N on both fingers and slow down at first contact."""
-        loads = self.loads_n()
-        if np.all(loads >= 3.0):
+        """Approach in position mode, then hold inward force at first contact."""
+        if self.drive_n is not None or np.any(self.loads_n() > 0):
+            self.drive_n = self.GRIP_N
             return None
-        return 0.00005 if np.any(loads > 0) else 0.0005
+        return 0.0005
+
+    def adjust_drive(self, phase: str, delta_m: float) -> None:
+        """Translate the expert's opening and gravity adjustments into drive changes."""
+        if phase == "open":
+            self.drive_n = None
+        elif self.drive_n is not None:
+            if phase == "close":
+                self.drive_n = self.GRIP_N
+            elif phase == "gravity_rotate":
+                change = np.sign(delta_m) * self.ROTATION_STEP_N
+                self.drive_n = float(np.clip(self.drive_n - change, 0, self.GRIP_N))
 
     def rotation_limits(self) -> tuple[bool, bool]:
         """Return whether to loosen on slow rotation or tighten on fast rotation."""

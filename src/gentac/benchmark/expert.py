@@ -57,7 +57,7 @@ class Expert:
         previous = round(self.ticks * SOURCE_DT / STEP_S)
         self.ticks += ticks
         if action is not None:
-            e.set_expert_target(action, velocity)
+            e.set_expert_target(action, velocity, phase)
         for _ in range(round(self.ticks * SOURCE_DT / STEP_S) - previous):
             e.advance(phase)
 
