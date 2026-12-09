@@ -30,6 +30,7 @@ SHAPES = (
     "torus",
 )
 MOTIONS = ("press", "slide", "twist", "combined")
+RASTER_DEVICE = "cpu"  # 改为 "cuda" 可使用 PyTorch GPU 光照
 CONFIG = ROOT / "configs/collection.yaml"
 VIDEOS = ("scene", "physics", "force", "wrench", "marker")
 
@@ -42,7 +43,9 @@ def _present(path: Path) -> bool:
     return True
 
 
-def experiment(run: Run, out: Path, case: tuple[str, ...]) -> bool:
+def experiment(
+    run: Run, out: Path, case: tuple[str, ...], raster_device: str = RASTER_DEVICE
+) -> bool:
     """Run missing stages only. Return False when all artifacts already exist."""
     sensor, backend, shape, motion = case
     settings = resolve(
@@ -87,7 +90,14 @@ def experiment(run: Run, out: Path, case: tuple[str, ...]) -> bool:
 
     raster = out / "renders/raster"
     if not raster.exists():
-        run("scripts/render_tactile.py", out, "--renderer", "raster")
+        run(
+            "scripts/render_tactile.py",
+            out,
+            "--renderer",
+            "raster",
+            "--device",
+            raster_device,
+        )
         changed = True
     else:
         for name in ("config.json", "tactile.npz", "tactile.mp4"):
@@ -118,7 +128,18 @@ def main() -> None:
         default=0,
         help="Stop between cases below this much free space (GiB)",
     )
+    cli.add_argument(
+        "--raster-device",
+        choices=("cpu", "cuda"),
+        default=RASTER_DEVICE,
+        help="Device for Raster lighting only",
+    )
     args = cli.parse_args()
+    if args.raster_device == "cuda" and not args.dry_run:
+        import torch
+
+        if not torch.cuda.is_available():
+            cli.error("PyTorch CUDA is unavailable. Use --raster-device cpu.")
     if args.min_free_gib < 0:
         cli.error("--min-free-gib must be nonnegative")
     root = (args.resume or args.out or destination("full")).resolve()
@@ -133,7 +154,7 @@ def main() -> None:
     failed = run_batch(
         root,
         cases,
-        lambda out, case: experiment(run, out, case),
+        lambda out, case: experiment(run, out, case, args.raster_device),
         dry_run=args.dry_run,
         min_free_gib=args.min_free_gib,
     )

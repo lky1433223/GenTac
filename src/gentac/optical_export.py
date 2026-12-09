@@ -16,6 +16,7 @@ def render(
     source: Path,
     *,
     renderer: str | None = None,
+    device: str = "cpu",
     optics: Path | None = None,
     texture: Path | None = None,
     spp: int | None = None,
@@ -37,13 +38,16 @@ def render(
     dest = output or source / "renders" / label
     if source.resolve().is_relative_to(dest.resolve()):
         raise ValueError("A render cannot replace the source experiment")
-    description = f"{sensor} · {profile} · {camera.width_px}×{camera.height_px}"
+    description = (
+        f"{sensor} · {profile} · {device} · {camera.width_px}×{camera.height_px}"
+    )
     if camera.profile == "pathtrace":
         description += f" · Mitsuba scalar_rgb · {camera.spp} spp"
     with timed(description, dest), staged(dest, overwrite, "config.json") as folder:
         metadata = {
             "sensor": sensor,
             "renderer": profile,
+            "device": device,
             "fps": fps,
             "source": str(source.resolve()),
             "cameras": {},
@@ -68,6 +72,7 @@ def render(
                 data["marker_xyz_m"],
                 camera,
                 marker_rest=data["marker_rest_m"],
+                device=device,
             )
             metadata["cameras"][side or "press"] = info
             rgb = images["tactile_rgb"]

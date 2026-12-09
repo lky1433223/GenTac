@@ -12,6 +12,12 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path)
     p.add_argument("--renderer", choices=RENDERERS)
+    p.add_argument(
+        "--device",
+        choices=("cpu", "cuda"),
+        default="cpu",
+        help="Raster lighting device (default: cpu)",
+    )
     p.add_argument("--optics", type=Path)
     p.add_argument("--texture", type=Path)
     p.add_argument("--spp", type=int)

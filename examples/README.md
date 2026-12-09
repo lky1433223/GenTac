@@ -24,6 +24,8 @@
 
 ## 00 全量实验
 
+用 `--raster-device cuda` 或把文件顶部的 `RASTER_DEVICE` 改成 `"cuda"` 可启用 PyTorch GPU 光照。默认使用 CPU，仿真设备单独通过 `GENTAC_DEVICE` 设置。
+
 直接编辑 [00_full_experiment.py](00_full_experiment.py) 顶部的四个元组。默认包含 GelSight Mini、GF225、Xense Photon 和 Lab White，不含 N1。压头覆盖 09 中的 14 种形状和额外的方块 `box`。每个组合分别运行 `press`、`slide`、`twist` 和 [combined](../configs/motions/combined.yaml)。连续动作在同一次仿真中下压 0.5 mm、沿 +X 滑动 1 mm、绕 Z 旋转 30° 后释放。每套动作各 120 组，使用 [collection.yaml](../configs/collection.yaml) 中的 4.5 mm 名义半径、250 Hz 采样和完整存档。
 
 例如先用一个压头比较两个后端，只需把文件顶部的选择改成下面这样。

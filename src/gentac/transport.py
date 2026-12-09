@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
-from .shadow import visible_from_led
+from .shadow import boundary_topology, visible_from_led
 
 if TYPE_CHECKING:
     from .tactile_camera import CameraSpec
@@ -55,10 +55,11 @@ def direct_light(
                     emit * (0.01 / r) ** 2 * np.exp(-sigma * r),
                 )
 
+    topology = boundary_topology(triangles)
     for pos, rgb, light, power in samples():
         nl = _cos(normals, light)
         # Raster visibility approximates the two refracted segments by their chord.
-        visible = visible_from_led(vertices, triangles, points, pos)
+        visible = visible_from_led(vertices, triangles, points, pos, topology)
         intensity = visible * nl * power
         half = view + light
         half /= np.maximum(np.linalg.norm(half, axis=1, keepdims=True), 1e-12)

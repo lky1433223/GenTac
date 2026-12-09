@@ -561,16 +561,26 @@ def render_tactile(
     camera: CameraSpec,
     *,
     marker_rest: NDArray | None = None,
+    device: str = "cpu",
 ) -> tuple[dict[str, NDArray], dict]:
     """Render RGB and aligned geometry, using marker_rest to place ink in the texture."""
     renderer = prepare_tactile(
-        rest, faces, markers[0] if marker_rest is None else marker_rest, camera
+        rest,
+        faces,
+        markers[0] if marker_rest is None else marker_rest,
+        camera,
+        device=device,
     )
     return renderer(surface, markers, 0)
 
 
 def prepare_tactile(
-    rest: NDArray, faces: NDArray, marker_rest: NDArray, camera: CameraSpec
+    rest: NDArray,
+    faces: NDArray,
+    marker_rest: NDArray,
+    camera: CameraSpec,
+    *,
+    device: str = "cpu",
 ) -> Callable[[NDArray, NDArray, int], tuple[dict[str, NDArray], dict]]:
     """Cache rest UVs, texture and camera rays for successive frame batches."""
     vertices, triangles = np.unique(
@@ -658,6 +668,16 @@ def prepare_tactile(
     )
     pixels = np.stack((px / width, py / height), axis=-1)
 
+    lighting = direct_light
+    if device == "cuda":
+        if camera.profile != "raster":
+            raise ValueError("--device cuda requires the raster renderer")
+        from .torch_light import TorchLighting
+
+        lighting = TorchLighting(camera, material_span, triangles)
+    elif device != "cpu":
+        raise ValueError("Expected cpu or cuda")
+
     def render(
         surface: NDArray, markers: NDArray, first_frame: int
     ) -> tuple[dict[str, NDArray], dict]:
@@ -711,7 +731,7 @@ def prepare_tactile(
                 )
                 depth[valid] = xyz[:, 2] - camera_z
                 if camera.profile == "raster":
-                    shading = direct_light(
+                    shading = lighting(
                         camera,
                         frame,
                         triangles,

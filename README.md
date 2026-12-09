@@ -40,7 +40,7 @@ python examples/00_full_experiment.py --resume output/full01
 
 省略 `--out` 时自动创建带时间戳的目录。每组独立存入 `<批次>/<传感器>/<后端>/<压头>/<动作>/`。进度行显示当前组合、序号和预计剩余时间。每组结束后刷新批次根目录的 `summary.csv`，记录状态、耗时、最大下压形变、峰值压缩力、最大交叠和错误。单组失败后继续，结束时如有失败则返回非零退出码。详见[续跑说明](examples/README.md#00-全量实验)。
 
-固定台架默认使用 CPU。Linux 服务器可用 `CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --min-free-gib 15` 显式选择 CUDA。选择不可用时会报错。设备设置仅影响台架 Genesis 仿真，Raster 和视频导出仍使用 CPU。每组开始前检查批次目录所在文件系统，剩余空间低于指定 GiB 则停止，可用相同参数加 `--resume 批次目录` 接续。
+固定台架默认使用 CPU。Linux 服务器可用 `CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --min-free-gib 15` 显式选择 CUDA。选择不可用时会报错。`GENTAC_DEVICE` 只影响台架 Genesis 仿真。全量示例另加 `--raster-device cuda` 开启 GPU 光照，默认使用 CPU。每组开始前检查批次目录所在文件系统，剩余空间低于指定 GiB 则停止，可用相同参数加 `--resume 批次目录` 接续。
 
 ## 仿真与动作
 
@@ -276,6 +276,19 @@ R 由 `object.radius_mm` 给定。基准点在最低点上方 R 的高度，不�
 - `--renderer legacy` 恢复上版预设。Mini 使用 Taxim 背景与多项式，GF225 使用 ViTai 背景与四层网络，N1 使用 [旧版拟合灯光](src/gentac/optics/xense_n1_legacy.json)。参见[光学资产来源](src/gentac/calibration/README.md)。
 
 同一个传感器的两种物理渲染器使用该型号自己的参数。Mini、GF225、Photon 和 `lab_white` 的 `edge_lights` 按板边、宽、高与相对强度定义。N1 仍使用单一均匀介质，省略侧壁，LED 位于介质中。各型号均省略真实多层涂层和完整镜头组。非矩形 LED 的 `position_m`、`axis` 使用传感器坐标，`rgb` 为轴向 10 mm 处的相对照度，`order` 为 1。`absorption_m_inv`、`scattering_m_inv` 以 m⁻¹ 计。涂层用 Lambert 漫反射与理想导体 GGX 混合，`gloss` 表示镜面面积比例，设为 0 可关闭。标记和反射层共用随凝胶运动的材料 UV。
+
+### Raster 的 PyTorch CUDA 加速
+
+```bash
+# 已有物理存档，保留原 Raster 输出
+CUDA_VISIBLE_DEVICES=3 python scripts/render_tactile.py output/slide01 --renderer raster --device cuda --name raster_cuda
+python scripts/review.py output/slide01 --renders raster_cuda --out output/slide01/reviews/cuda.mp4
+
+# 同时选择台架仿真设备与 Raster 光照设备
+CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --raster-device cuda --min-free-gib 15
+```
+
+`--device cpu` 默认使用 NumPy。`--device cuda` 需要支持 CUDA 的 PyTorch，仅适用于 Raster，设备不可用时显式报错。光源分块并行，折射、介质衰减、菲涅尔透射和 GGX 在 GPU 上用 float64 计算。光源位置、采样密度、22 次折射二分和可见性判据与 CPU 一致。相机投影、网格遮挡、贴图采样、读出及编码仍使用 CPU。设备写入渲染目录的 config.json。批次续跑会复用已有光学结果，只有待渲染的组才会使用新设备。
 
 ### Raster 面光源采样
 

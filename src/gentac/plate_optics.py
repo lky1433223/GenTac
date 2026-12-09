@@ -147,13 +147,11 @@ def add_plate(
             }
 
 
-def edge_samples(
-    camera: "CameraSpec", span: NDArray, points: NDArray
-) -> Iterator[tuple[NDArray, tuple[float, float, float], NDArray, NDArray]]:
-    """Integrate each aperture on its own uniform grid of equal-area cells."""
+def edge_emitters(
+    camera: "CameraSpec", span: NDArray
+) -> Iterator[tuple[NDArray, NDArray, tuple[float, float, float], float]]:
+    """Yield identical aperture centers, axes, colors and weights on CPU and CUDA."""
     plate = camera.plate
-    np_, ng = plate.ior, camera.ior
-    z = points[:, 2]
     for led in camera.edge_lights:
         center, axis, tangent = led.frame(span, plate.thickness_m)
         nx, ny = camera.edge_grid(led)
@@ -164,33 +162,40 @@ def edge_samples(
             for j in range(ny):
                 v = (2 * j + 1 - ny) / (2 * ny)
                 pos = center + tangent * (led.width_m * u) + [0, 0, led.height_m * v]
-                xy = pos[:2] - points[:, :2]
-                radius = np.maximum(np.linalg.norm(xy, axis=1), 1e-14)
-                depth = -pos[2]
-                # Solve for the shared tangential optical momentum at z=0.
-                lo = np.zeros_like(radius)
-                hi = np.full_like(radius, min(np_, ng))
-                for _ in range(22):
-                    p = (lo + hi) * 0.5
-                    lateral = p * (
-                        depth / np.sqrt(np_**2 - p * p) + z / np.sqrt(ng**2 - p * p)
-                    )
-                    lo, hi = (
-                        np.where(lateral < radius, p, lo),
-                        np.where(lateral < radius, hi, p),
-                    )
-                cp = np.sqrt(1 - (p / np_) ** 2)
-                cg = np.sqrt(1 - (p / ng) ** 2)
-                direction = xy / radius[:, None]
-                light = np.column_stack((direction * (p / ng)[:, None], -cg))
-                emit = np.maximum(0, -(direction @ axis[:2]) * p / np_)
-                # Convert the vertical source area to solid angle in silicone.
-                # d(radius)/dp accounts for differential refraction at the bond.
-                derivative = depth / (np_ * cp**3) + z / (ng * cg**3)
-                spread = p / (radius * derivative * cp * cg * np_**2)
-                loss = (plate.absorption_m_inv + plate.scattering_m_inv) * depth / cp
-                loss += (camera.absorption_m_inv + camera.scattering_m_inv) * z / cg
-                intensity = (
-                    emit * spread * fresnel(np_, ng, cp, cg) * np.exp(-loss) * weight
-                )
-                yield pos, led.rgb, light, intensity
+                yield pos, axis, led.rgb, weight
+
+
+def edge_samples(
+    camera: "CameraSpec", span: NDArray, points: NDArray
+) -> Iterator[tuple[NDArray, tuple[float, float, float], NDArray, NDArray]]:
+    """Integrate each aperture on its own uniform grid of equal-area cells."""
+    plate = camera.plate
+    np_, ng = plate.ior, camera.ior
+    z = points[:, 2]
+    for pos, axis, rgb, weight in edge_emitters(camera, span):
+        xy = pos[:2] - points[:, :2]
+        radius = np.maximum(np.linalg.norm(xy, axis=1), 1e-14)
+        depth = -pos[2]
+        # Solve for the shared tangential optical momentum at z=0.
+        lo = np.zeros_like(radius)
+        hi = np.full_like(radius, min(np_, ng))
+        for _ in range(22):
+            p = (lo + hi) * 0.5
+            lateral = p * (depth / np.sqrt(np_**2 - p * p) + z / np.sqrt(ng**2 - p * p))
+            lo, hi = (
+                np.where(lateral < radius, p, lo),
+                np.where(lateral < radius, hi, p),
+            )
+        cp = np.sqrt(1 - (p / np_) ** 2)
+        cg = np.sqrt(1 - (p / ng) ** 2)
+        direction = xy / radius[:, None]
+        light = np.column_stack((direction * (p / ng)[:, None], -cg))
+        emit = np.maximum(0, -(direction @ axis[:2]) * p / np_)
+        # Convert the vertical source area to solid angle in silicone.
+        # d(radius)/dp accounts for differential refraction at the bond.
+        derivative = depth / (np_ * cp**3) + z / (ng * cg**3)
+        spread = p / (radius * derivative * cp * cg * np_**2)
+        loss = (plate.absorption_m_inv + plate.scattering_m_inv) * depth / cp
+        loss += (camera.absorption_m_inv + camera.scattering_m_inv) * z / cg
+        intensity = emit * spread * fresnel(np_, ng, cp, cg) * np.exp(-loss) * weight
+        yield pos, rgb, light, intensity

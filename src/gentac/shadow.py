@@ -12,9 +12,8 @@ def _cross(a: NDArray, b: NDArray) -> NDArray:
     return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
 
 
-def _has_simple_boundary(projected: NDArray, triangles: NDArray) -> bool:
-    # When all faces have the same orientation, their projected coverage
-    # equals the winding number of the uncancelled boundary edges.
+def boundary_topology(triangles: NDArray) -> tuple | None:
+    """Cache the boundary cycle and nonadjacent edge pairs for all light samples."""
     edges = np.concatenate(
         (triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]])
     )
@@ -26,13 +25,13 @@ def _has_simple_boundary(projected: NDArray, triangles: NDArray) -> bool:
         inverse, weights=np.where(forward, 1, -1), minlength=len(undirected)
     )
     if np.any(counts > 2) or np.any(balance[counts == 2]):
-        return False
+        return None
     boundary = edges[counts[inverse] == 1]
     if not 3 <= len(boundary) <= 1024:
-        return False
+        return None
     successor = dict(boundary)
     if len(successor) != len(boundary):
-        return False
+        return None
     first = boundary[0, 0]
     current = first
     for steps in range(1, len(boundary) + 1):
@@ -40,10 +39,25 @@ def _has_simple_boundary(projected: NDArray, triangles: NDArray) -> bool:
         if current is None or current == first:
             break
     if current != first or steps != len(boundary):
-        return False
+        return None
 
+    i, j = np.triu_indices(len(boundary), k=1)
+    a, b = boundary[i].T
+    c, d = boundary[j].T
+    separate = (a != d) & (b != c)
+    return (
+        boundary,
+        np.array([successor[index] for index in boundary[:, 1]]),
+        np.stack([index[separate] for index in (a, b, c, d)]),
+    )
+
+
+def _has_simple_boundary(projected: NDArray, topology: tuple | None) -> bool:
+    if topology is None:
+        return False
+    boundary, following, pairs = topology
     before, joint = projected[boundary].transpose(1, 0, 2)
-    after = projected[[successor[index] for index in boundary[:, 1]]]
+    after = projected[following]
     incoming, outgoing = joint - before, after - joint
     if np.any(
         (_cross(incoming, outgoing) == 0) & (np.sum(incoming * outgoing, axis=1) < 0)
@@ -51,11 +65,7 @@ def _has_simple_boundary(projected: NDArray, triangles: NDArray) -> bool:
         return False
 
     # Exclude adjacent edges, which always meet at their shared vertex.
-    i, j = np.triu_indices(len(boundary), k=1)
-    a, b = boundary[i].T
-    c, d = boundary[j].T
-    separate = (a != d) & (b != c)
-    a, b, c, d = (projected[index[separate]] for index in (a, b, c, d))
+    a, b, c, d = projected[pairs]
     boxes_overlap = (
         np.maximum(np.minimum(a, b), np.minimum(c, d))
         <= np.minimum(np.maximum(a, b), np.maximum(c, d))
@@ -92,6 +102,7 @@ def visible_from_led(
     triangles: NDArray,
     points: NDArray,
     light_position: NDArray,
+    topology: tuple | None = None,
 ) -> NDArray[np.bool_]:
     """Return direct LED visibility for surface points in sensor coordinates.
 
@@ -120,7 +131,7 @@ def visible_from_led(
     # Strict orientation plus a simple boundary rules out overlap even if
     # disconnected pieces happen to have the same projected face orientation.
     if (np.all(area > error) or np.all(area < -error)) and _has_simple_boundary(
-        projected, triangles
+        projected, topology if topology is not None else boundary_topology(triangles)
     ):
         return visible
 
