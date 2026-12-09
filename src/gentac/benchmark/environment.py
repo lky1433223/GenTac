@@ -30,6 +30,7 @@ from .planning import Planner, pose, quat
 from .preview import Preview
 from .tasks import Task
 
+HOME = np.array([0.0, 0.0, 0.0, -2.46, 0.0, 2.5, 0.741, 0.02, 0.02])
 SAP_ITERS = 8
 PCG_ITERS = 16
 # Reference optical distances and grasp thresholds (mm), from UniVTAC
@@ -161,6 +162,7 @@ class Environment:
         self.frames = [[], []]
         self.steps = 0
         self.recording = False
+        self.grasp_world = self.task.grasp
         self.initial_z = None
         self.contacts = [(np.empty((0, 3)), np.empty((0, 3))) for _ in range(2)]
         self.scratch = TemporaryDirectory(prefix="gentac-task-")
@@ -190,8 +192,7 @@ class Environment:
         try:
             arm = grasp._add_robot(start_scene, path)
             build_scene(start_scene, capture_camera=False)
-            start = self._start(Planner(arm, "genesis"))
-            arm.set_qpos(start)
+            arm.set_qpos(HOME.copy())
             poses = [
                 grasp._sensor_pose(arm.get_link(name), self.offset)
                 for name in grasp._FINGERS
@@ -233,7 +234,7 @@ class Environment:
             for p, r in poses
         ]
         self.feedback = DepthFeedback(self)
-        return start, poses
+        return poses
 
     def _build_rigid(self, viewer_options):
         self.substeps = 2
@@ -270,7 +271,7 @@ class Environment:
         if self.preset is None:
             self._build_rigid(viewer_options)
         else:
-            start, self.pad_poses = self._build_fem(folder, viewer_options)
+            self.pad_poses = self._build_fem(folder, viewer_options)
         scene = self.scene
         if self.video:
             self.preview = Preview(scene, self.task, self.sensor)
@@ -280,11 +281,9 @@ class Environment:
         self.planner = Planner(
             self.robot, self.planner_name, allow_contact=self.preset is None
         )
-        if self.preset is None:
-            start = self._start(self.planner)
-        self.start = start.copy()
-        self.command = start.copy()
-        self.arm, self.digits = grasp._configure_robot(self.robot, start)
+        self.command = HOME.copy()
+        self.arm, self.digits = grasp._configure_robot(self.robot, self.command)
+        self.robot.control_dofs_position(self.command)
         if self.preset is not None:
             self._bind_pads()
         if self.preview:
@@ -338,11 +337,6 @@ class Environment:
         )
         self.wrist = scene.add_camera(res=(480, 270), GUI=False)
 
-    def _start(self, planner):
-        start = planner.solve(self.task.grasp @ pose([0, 0, -0.04]), grasp._JOINT_START)
-        start[7:] = 0.039
-        return start
-
     def _bind_pads(self):
         spec = self.preset.gel
         self.fingers = [self.robot.get_link(name) for name in grasp._FINGERS]
@@ -363,10 +357,12 @@ class Environment:
         self.actions.clear()
         self.frames = [[], []]
         self.paused = False
-        self.command = self.start.copy()
+        self.command = HOME.copy()
         self.robot.set_qpos(self.command)
+        self.robot.control_dofs_position(self.command)
         self.steps = self.elapsed = 0
         self.recording = False
+        self.grasp_world = self.task.grasp
         self.initial_z = self.slot_initial = None
         self.contacts = [(np.empty((0, 3)), np.empty((0, 3))) for _ in range(2)]
         if self.preset is not None:
@@ -385,6 +381,19 @@ class Environment:
         """World pose of the manipulated asset origin."""
         return transform(self.actors[0])
 
+    @property
+    def qpos(self) -> np.ndarray:
+        """Measured arm and finger positions, including contact displacement."""
+        return grasp._numpy(self.robot.get_qpos())
+
+    def set_expert_target(self, action: np.ndarray, velocity: np.ndarray) -> None:
+        """Mirror UniVTAC's forced joint write once per dense expert command."""
+        self.command = np.r_[action, action[7]]
+        self.robot.set_qpos(self.command, zero_velocity=False)
+        self.robot.control_dofs_position_velocity(
+            self.command, np.r_[velocity, velocity[7]]
+        )
+
     def step(self, action: np.ndarray, phase: str = "policy") -> None:
         """Execute one absolute seven-joint plus symmetric finger command."""
         if (
@@ -395,11 +404,15 @@ class Environment:
             raise ValueError(
                 "Expected seven joint targets and finger position in [0, .04] m"
             )
-        while self.paused and self.scene.viewer.is_alive():
-            self.scene.viewer.sleep(0.05)
         self.command = np.r_[action, action[7]]
         self.robot.control_dofs_position(self.command[:7], self.arm)
         self.robot.control_dofs_position(self.command[7:], self.digits)
+        self.advance(phase)
+
+    def advance(self, phase: str) -> None:
+        """Advance one Genesis step while retaining the current drive targets."""
+        while self.paused and self.scene.viewer.is_alive():
+            self.scene.viewer.sleep(0.05)
         if self.preset is not None:
             for finger, (points, forces) in zip(
                 self.fingers, self.contacts, strict=True
@@ -622,7 +635,8 @@ class Environment:
             "planner": self.planner_name,
             "sensor": self.sensor,
             "backend": "genesis-fem-sap" if self.preset else "genesis-rigid",
-            "steps": self.steps,
+            "steps": len(self.actions),
+            "evaluation_step": self.steps,
             "step_s": STEP_S,
             "save_every": self.save_every,
             "sensors": {},
@@ -653,7 +667,7 @@ class Environment:
             "policy_action_limit": self.task.limit,
             "control_qpos": "Row i advances physics step i to i+1. Seven arm positions in rad and a symmetric finger position in m.",
             "source_revision": "univtac/UniVTAC@0dafa10262e22f486f160a55d6f11aeab12d8e7b",
-            "grasp_world": self.task.grasp.tolist(),
+            "grasp_world": self.grasp_world.tolist(),
             "robot_asset": grasp._ROBOT_ASSET,
         }
         if self.cameras:

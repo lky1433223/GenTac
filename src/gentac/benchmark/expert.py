@@ -5,10 +5,41 @@ from scipy.spatial.transform import Rotation
 
 from ..bench import STEP_S
 from .environment import Environment, transform
-from .planning import pose
+from .planning import SOURCE_DT, pose
 
-SOURCE_DT = 1 / 120
+APPROACH_M = {
+    "lift_can": 0.1,
+    "lift_bottle": 0.5,
+    "put_bottle_in_shelf": 0.0,
+    "grasp_classify": 0.04,
+    "insert_hole": 0.0,
+    "insert_tube": 0.0,
+    "insert_HDMI": 0.1,
+    "pull_out_key": 0.08,
+}
+HOLD_Z = (1, 1, 1, 1, 1, 0)
+HOLD_POSITION = (0, 0, 0, 1, 1, 1)
 OPEN = 0.039
+
+
+def _align(source, target):
+    # UniVTAC get_align_matrix leaves parallel and antiparallel axes alone.
+    source = source / np.linalg.norm(source)
+    target = target / np.linalg.norm(target)
+    axis = np.cross(source, target)
+    norm = np.linalg.norm(axis)
+    if norm < 1e-6:
+        return np.eye(3)
+    angle = np.arccos(np.clip(source @ target, -1, 1))
+    return Rotation.from_rotvec(axis * (angle / norm)).as_matrix()
+
+
+def _place_rotation(obj, target):
+    # get_place_pose first aligns Z, then the projected X axis in the target plane.
+    z = target[:3, 2]
+    rotate = _align(obj[:3, 2], z)
+    x = rotate @ obj[:3, 0]
+    return _align(x - (x @ z) * z, target[:3, 0]) @ rotate
 
 
 class Expert:
@@ -18,48 +49,90 @@ class Expert:
         self.env = env
         self.task = env.task
         self.seed = seed
+        self.ticks = 0
+
+    def _advance(self, ticks, phase, action=None, velocity=None):
+        # Round the cumulative 120 Hz clock, not each tick independently.
+        e = self.env
+        previous = round(self.ticks * SOURCE_DT / STEP_S)
+        self.ticks += ticks
+        if action is not None:
+            e.set_expert_target(action, velocity)
+        for _ in range(round(self.ticks * SOURCE_DT / STEP_S) - previous):
+            e.advance(phase)
 
     def _delay(self, ticks=10, phase="settle"):
-        e = self.env
-        for _ in range(round(ticks * SOURCE_DT / STEP_S)):
-            e.step(e.command[:8], phase)
+        self._advance(ticks, phase)
 
-    def _move(self, target, phase, scale=1.0, delay=True):
+    def _move(self, target, phase, scale=1.0, delay=True, *, pre_dis=None, hold=None):
         e = self.env
-        distance = np.linalg.norm(target[:3, 3] - e.tcp[:3, 3])
-        path = e.planner.path(e.command, target, max(0.12, distance / 0.16) / scale)
-        for q in path:
-            e.step(np.r_[q, e.command[7]], phase)
+        path, velocities = e.planner.path(
+            e.qpos, e.tcp, target, scale=scale, pre_dis=pre_dis, hold=hold
+        )
+        for q, velocity in zip(path, velocities, strict=True):
+            self._advance(1, phase, np.r_[q, e.command[7]], np.r_[velocity, 0.0])
         if e.recording:
             e.capture(phase)
         if delay:
             self._delay()
 
-    def _place(self, target, pre, dis, phase, scale=1.0, delay=True):
-        # UniVTAC Atom.get_place_pose defaults to the EE-to-object direction.
+    def _place(self, target, pre, dis, phase, scale=1.0, delay=True, *, hold=None):
+        # Atom.place_actor issues one action. Only dis shifts the final pose.
         e = self.env
-        hand = e.tcp @ pose([0, 0, -e.hand_offset])
-        goal = target @ np.linalg.inv(e.obj) @ e.tcp
-        direction = target[:3, :3] @ e.obj[:3, :3].T @ (hand[:3, 3] - e.obj[:3, 3])
+        obj, tcp = e.obj, e.tcp
+        hand = tcp @ pose([0, 0, -e.hand_offset])
+        rotate = _place_rotation(obj, target)
+        goal = pose(target[:3, 3] + rotate @ (tcp[:3, 3] - obj[:3, 3]))
+        goal[:3, :3] = rotate @ tcp[:3, :3]
+        direction = rotate @ (hand[:3, 3] - obj[:3, 3])
         direction /= np.linalg.norm(direction)
-        if pre > dis:
-            self._move(pose(direction * pre) @ goal, phase + "_pre", scale, False)
-        self._move(pose(direction * dis) @ goal, phase, scale, delay)
+        self._move(
+            pose(direction * dis) @ goal,
+            phase,
+            scale,
+            delay,
+            pre_dis=pre - dis,
+            hold=hold,
+        )
 
-    def _grip(self, goal=0.0, adaptive=True):
+    def _finger_target(self, q, phase, velocity=0.0, ticks=1):
         e = self.env
-        direct = np.sign(goal - e.command[7])
-        phase = "open" if direct > 0 else "close"
-        for _ in range(1000):
-            current = e.command[7]
-            if abs(current - goal) < 1e-5:
-                break
-            delta = e.feedback.close_step_m() if adaptive and direct < 0 else 0.0005
-            if delta == 0:
-                break
-            q = current + direct * min(delta, abs(goal - current))
-            for _ in range(round(SOURCE_DT / STEP_S)):
-                e.step(np.r_[e.command[:7], q], phase)
+        self._advance(
+            ticks, phase, np.r_[e.command[:7], q], np.r_[np.zeros(7), velocity]
+        )
+
+    def _grip(self, goal=0.0, *, opening=False):
+        e = self.env
+        phase = "open" if opening else "close"
+        start = e.qpos[7]
+        if self.task.name == "grasp_classify":
+            # Robot.plan_gripper uses an inclusive linspace, even for half-open.
+            count = int(np.ceil(abs(goal - start) / 0.0005))
+            for q in np.linspace(start, goal, count):
+                self._finger_target(
+                    q, phase, np.clip((q - start) / SOURCE_DT, -0.0001, 0.0001)
+                )
+        else:
+            last = start
+            increasing = start < goal
+            for _ in range(1000):
+                current = e.qpos[7]
+                delta = 0.0005
+                if not opening and not increasing:
+                    delta = e.feedback.close_step_m()
+                    if delta is None:
+                        break
+                if np.allclose(current, goal, atol=1e-5):
+                    break
+                q = (
+                    goal
+                    if abs(current - goal) < delta
+                    else current + (delta if increasing else -delta)
+                )
+                last = current
+                self._finger_target(q, phase, (q - current) / SOURCE_DT)
+            # adaptive_set_gripper yields the previous measured position once more.
+            self._finger_target(last, phase)
         if e.recording:
             e.capture(phase)
         self._delay()
@@ -75,7 +148,15 @@ class Expert:
         if task.name == "pull_out_key":
             e.slot_initial = frame
             task.target = e.obj.copy()
-            task.target[:3, :3] = frame[:3, :3] @ pose([0, 0, 0], [0, 0, 0.1])[:3, :3]
+            task.target[:3, :3] = pose([0, 0, 0], [0, 0, 0.1])[:3, :3] @ frame[:3, :3]
+            return
+        if task.name == "insert_tube":
+            noise = np.linalg.inv(task.target) @ task.approach
+            task.target = frame @ pose([-0.008, 0, 0.077])
+            task.target[:3, :3] = (
+                pose([0, 0, 0], [0, -np.pi / 6, 0])[:3, :3] @ frame[:3, :3]
+            )
+            task.approach = task.target @ noise
             return
         if task.name == "insert_hole":
             # Only the sign of the target inclination depends on the slot yaw.
@@ -90,26 +171,34 @@ class Expert:
         """Perform pre_move and capture the policy handoff."""
         e = self.env
         task = self.task
+        # BaseTask.reset after _reset_actors, then each task's pre_move.
+        self._delay(20, "reset")
+        self._delay(5, "reset")
         self._delay()
-        if task.name in ("grasp_classify", "insert_HDMI"):
-            self._grip(OPEN / 2)
-        obj0 = next(iter(task.actors.values()))
-        self._move(e.obj @ np.linalg.inv(obj0) @ task.grasp, "approach")
+        if task.name == "lift_can":
+            self._grip(OPEN, opening=True)
+        elif task.name in ("grasp_classify", "insert_HDMI"):
+            self._grip(OPEN / 2, opening=True)
+        e.grasp_world = task.grasp_at(e.obj)
+        self._move(e.grasp_world, "approach", pre_dis=APPROACH_M[task.name])
+        if task.name == "put_bottle_in_shelf":
+            self._fixture_target()
         if task.name not in ("lift_bottle", "lift_can"):
-            self._grip(task.grip_m or 0.0, adaptive=task.grip_m is None)
+            self._grip(task.grip_m or 0.0)
         if task.name == "grasp_classify":
             self._move(pose([0, 0, 0.05]) @ e.tcp, "lift")
         if task.name == "insert_HDMI":
             self._move(pose([0, 0, 0.02]) @ e.tcp, "lift")
-        self._fixture_target()
+        if task.name != "put_bottle_in_shelf":
+            self._fixture_target()
         e.initial_z = (np.linalg.inv(e.tcp) @ e.obj)[2, 3]
         if task.name == "insert_HDMI":
             self._place(task.approach, 0.02, 0.01, "transfer")
         elif task.name in ("insert_hole", "insert_tube"):
-            self._move(pose([0, 0, 0.15]) @ e.tcp, "lift")
+            self._move(pose([0, 0, 0.15]) @ e.tcp, "lift", hold=HOLD_Z)
             pre, dis = (0.05, 0.01) if task.name == "insert_hole" else (0.1, 0.05)
             self._place(task.approach, pre, dis, "transfer")
-            self._place(task.approach, dis, 0.002, "approach")
+            self._place(task.approach, dis, 0.002, "approach", hold=HOLD_Z)
             if task.name == "insert_hole":
                 e.initial_z = (np.linalg.inv(e.tcp) @ e.obj)[2, 3]
         e.steps = 0
@@ -124,15 +213,14 @@ class Expert:
             if theta < 0.05 or theta > last:
                 break
             loosen, tighten = e.feedback.rotation_limits()
-            q = e.command[7]
+            q = e.qpos[7]
             if abs(theta - last) < 0.05:
                 if loosen:
                     q += 0.0001
             elif tighten:
                 q -= 0.0001
             last = theta
-            for _ in range(round(5 * SOURCE_DT / STEP_S)):
-                e.step(np.r_[e.command[:7], np.clip(q, 0, OPEN)], "gravity_rotate")
+            self._finger_target(q, "gravity_rotate", ticks=5)
         self._grip()
 
     def _upright(self):
@@ -156,13 +244,13 @@ class Expert:
                 )
         elif abs(e.obj[2, 0]) <= 0.95:
             self._gravity_rotate(np.array([-1, 0, 0]))
-        self._grip(OPEN / 2 if bottle else OPEN)
+        self._grip(OPEN / 2 if bottle else OPEN, opening=True)
 
     def _probe(self):
         e = self.env
         for _ in range(2):
             before = e.obj
-            self._move(e.tcp @ pose([0, 0, 0.01]), "probe", 0.5, False)
+            self._move(e.tcp @ pose([0, 0, 0.01]), "probe", delay=False)
             if np.linalg.norm(e.obj[:3, 3] - before[:3, 3]) < 0.01:
                 break
 
@@ -172,7 +260,7 @@ class Expert:
         if self.task.name == "insert_HDMI":
             self._place(target @ pose([0, 0, 0.0078]), 0.01, 0.002, "align", 0.5)
             for advance in (0.005, 0.002):
-                self._move(e.tcp @ pose([0, 0, advance]), "insert", 0.5)
+                self._move(e.tcp @ pose([0, 0, advance]), "insert", 0.5, hold=HOLD_Z)
             return
         if self.task.name == "insert_hole":
             self._move(pose([0, 0, -0.03]) @ e.tcp, "probe", 0.2)
@@ -194,13 +282,19 @@ class Expert:
             ):
                 self._place(target, rel[2, 3], rel[2, 3], "realign", 0.5, False)
                 self._probe()
-        self._move(pose(-0.04 * e.obj[:3, 2]) @ e.tcp, "insert", 0.2)
+        self._move(
+            pose(-0.04 * e.obj[:3, 2]) @ e.tcp,
+            "insert",
+            0.5 if self.task.name == "insert_hole" else 0.2,
+        )
 
-    def _rotate_hand(self, rpy, phase, scale=1.0, delay=True):
+    def _rotate_hand(self, rpy, phase, scale=1.0, delay=True, *, hold):
         # Pose.add_rotation("local") left-multiplies orientation at fixed EE origin.
         hand = self.env.tcp @ pose([0, 0, -self.env.hand_offset])
         hand[:3, :3] = pose([0, 0, 0], rpy)[:3, :3] @ hand[:3, :3]
-        self._move(hand @ pose([0, 0, self.env.hand_offset]), phase, scale, delay)
+        self._move(
+            hand @ pose([0, 0, self.env.hand_offset]), phase, scale, delay, hold=hold
+        )
 
     def run(self) -> bool:
         """Execute the upstream play_once sequence and score its final pose."""
@@ -211,20 +305,37 @@ class Expert:
         elif task.name == "grasp_classify":
             self._place(task.target, 0.04, 0, "classify", 0.5)
         elif task.name == "put_bottle_in_shelf":
-            self._move(pose([0, 0, task.lift_m]) @ e.tcp, "lift")
-            self._rotate_hand([0, task.tilt_rad, 0], "tilt")
+            self._move(
+                pose([0, 0, task.lift_m]) @ e.tcp, "lift", hold=(1, 1, 1, 0, 1, 0)
+            )
+            self._rotate_hand([0, task.tilt_rad, 0], "tilt", hold=(0, 0, 0, 0, 1, 0))
             self._gravity_rotate(np.array([0, 0, 1]))
             self._place(task.target, 0.01, 0.005, "place", 0.3)
-            self._grip(OPEN / 2)
+            self._grip(OPEN / 2, opening=True)
         elif task.name == "pull_out_key":
             self._rotate_hand(
-                [0, 0, task.turn + task.over_rotate], "rotate", 0.5, False
+                [0, 0, task.turn + task.over_rotate],
+                "rotate",
+                0.5,
+                False,
+                hold=HOLD_POSITION,
             )
-            self._rotate_hand([0, 0, 0.05 - task.over_rotate], "backoff", 1.0, False)
+            self._rotate_hand(
+                [0, 0, 0.05 - task.over_rotate],
+                "backoff",
+                1.0,
+                False,
+                hold=HOLD_POSITION,
+            )
             self._move(e.tcp @ pose([0, 0, -0.03]), "extract", 0.2)
         else:
             self._insert()
+        # Only HDMI records the final settling interval in _play_once.
+        if task.name != "insert_HDMI":
+            e.capture("end")
+            e.recording = False
         self._delay(30 if task.name in ("lift_can", "lift_bottle") else 20)
-        e.capture("end")
+        if e.recording:
+            e.capture("end")
         success, failed = e.evaluate()
         return success and not failed

@@ -3,8 +3,9 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ..bench import STEP_S
 from ..grasp import _numpy
+
+SOURCE_DT = 1 / 120
 
 
 class PlanningError(RuntimeError):
@@ -33,10 +34,19 @@ class Planner:
         self.hand = robot.get_link("hand")
         self.backend = backend
         if backend == "curobo":
+            from curobo.util_file import get_robot_configs_path, join_path, load_yaml
             from curobo.wrap.reacher.motion_gen import MotionGen, MotionGenConfig
 
+            robot_cfg = load_yaml(join_path(get_robot_configs_path(), "franka.yml"))
+            robot_cfg["robot_cfg"]["kinematics"]["ee_link"] = "panda_hand"
             config = MotionGenConfig.load_from_robot_config(
-                "franka.yml", None, interpolation_dt=STEP_S
+                robot_cfg,
+                None,
+                interpolation_dt=SOURCE_DT,
+                position_threshold=0.001,
+                rotation_threshold=0.01,
+                high_precision=True,
+                collision_activation_distance=0.0,
             )
             self.motion = MotionGen(config)
         elif backend != "genesis":
@@ -64,16 +74,37 @@ class Planner:
         return goal
 
     def path(
-        self, start: np.ndarray, target: np.ndarray, duration: float
-    ) -> np.ndarray:
-        """Connect a TCP waypoint and resample to physics ticks."""
-        goal = self.solve(target, start)
-        count = max(
-            2, round(duration / STEP_S), int(np.max(abs(goal - start)) / (1.5 * STEP_S))
-        )
-        if self.backend == "genesis":
+        self,
+        start: np.ndarray,
+        current: np.ndarray,
+        target: np.ndarray,
+        *,
+        scale: float,
+        pre_dis: float | None,
+        hold: tuple[int, ...] | None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Plan one Atom action and return its arm targets at the source rate."""
+        if self.backend == "curobo":
+            return self._curobo(start, target, scale, pre_dis, hold)
+        # Genesis has no PoseCostMetric. Sample the approach and constrained
+        # hand motion in Cartesian space, then connect IK solutions natively.
+        points = _waypoints(current, target, pre_dis, hold)
+        segments = []
+        q = start
+        for point in points:
+            goal = self.solve(point, q)
+            distance = np.linalg.norm(point[:3, 3] - current[:3, 3])
+            duration = (
+                max(
+                    distance / 0.16,
+                    np.max(abs(goal[:7] - q[:7])) / 1.5,
+                    0.12 / len(points),
+                )
+                / scale
+            )
+            count = max(2, round(duration / SOURCE_DT) + 1)
             path, valid = self.robot.plan_path(
-                qpos_start=start,
+                qpos_start=q,
                 qpos_goal=goal,
                 num_waypoints=count,
                 return_valid_mask=True,
@@ -83,29 +114,83 @@ class Planner:
             if not valid.item():
                 raise PlanningError("Genesis plan_path failed")
             joints = _numpy(path)[:, :7]
-        else:
-            import torch
-            from curobo.types.robot import JointState
-            from curobo.wrap.reacher.motion_gen import MotionGenPlanConfig
+            if not np.isfinite(joints).all() or not np.allclose(
+                joints[-1], goal[:7], atol=0.002
+            ):
+                raise PlanningError("Invalid path endpoint")
+            segments.append(joints[1:] if segments else joints)
+            q, current = goal, point
+        joints = np.concatenate(segments)
+        velocities = np.gradient(joints, SOURCE_DT, axis=0)
+        velocities[[0, -1]] = 0
+        return joints, velocities
 
-            def state(q):
-                return JointState.from_position(
-                    torch.as_tensor(q[None, :7], device="cuda", dtype=torch.float32)
-                )
+    def _curobo(self, start, target, scale, pre_dis, hold):
+        from curobo.types.math import Pose
+        from curobo.types.robot import JointState
+        from curobo.wrap.reacher.motion_gen import MotionGenPlanConfig, PoseCostMetric
 
-            result = self.motion.plan_single_js(
-                state(start), state(goal), MotionGenPlanConfig()
-            )
-            if not result.success.item():
-                raise PlanningError("cuRobo plan_single_js failed")
-            joints = _numpy(result.get_interpolated_plan().position).reshape(-1, 7)
-            count = max(count, len(joints))
-        if not np.isfinite(joints).all() or not np.allclose(
-            joints[-1], goal[:7], atol=0.002
-        ):
-            raise PlanningError("Invalid path endpoint")
-        t = np.linspace(0, 1, count)
-        source = np.linspace(0, 1, len(joints))
-        return np.column_stack(
-            [np.interp(t * t * (3 - 2 * t), source, col) for col in joints.T]
+        device = self.motion.tensor_args
+        position = device.to_device(start[None, :7])
+        velocity = device.to_device(_numpy(self.robot.get_dofs_velocity())[None, :7])
+        state = JointState(
+            position=position,
+            velocity=velocity,
+            acceleration=velocity * 0,
+            jerk=velocity * 0,
+            joint_names=[f"panda_joint{i}" for i in range(1, 8)],
         )
+        hand = target @ pose([0, 0, -0.1014])
+        goal = Pose.from_list(
+            np.r_[hand[:3, 3], quat(hand)].tolist(), tensor_args=device
+        )
+        config = MotionGenPlanConfig(max_attempts=10, time_dilation_factor=scale)
+        if hold is not None:
+            config.pose_cost_metric = PoseCostMetric(
+                hold_partial_pose=True,
+                hold_vec_weight=device.to_device(list(hold)),
+                offset_position=None
+                if pre_dis is None
+                else device.to_device([0.0, 0.0, pre_dis]),
+            )
+        elif pre_dis:
+            config.pose_cost_metric = PoseCostMetric.create_grasp_approach_metric(
+                offset_position=pre_dis, tstep_fraction=0.6, linear_axis=2
+            )
+        result = self.motion.plan_single(state, goal, config)
+        if not result.success.item():
+            raise PlanningError("cuRobo plan_single failed")
+        plan = result.get_interpolated_plan()
+        return _numpy(plan.position).reshape(-1, 7), _numpy(plan.velocity).reshape(
+            -1, 7
+        )
+
+
+def _waypoints(current, target, pre_dis, hold):
+    """Approximate UniVTAC's tool-axis approach and partial-pose costs."""
+    if not pre_dis and hold is None:
+        return [target]
+    points = []
+    if pre_dis:
+        current = target @ pose([0, 0, -pre_dis])
+        points.append(current)
+    # Interpolate the hand, not the TCP, so a wrist rotation holds hand XYZ.
+    offset = pose([0, 0, 0.1014])
+    origin = current @ np.linalg.inv(offset)
+    end = target @ np.linalg.inv(offset)
+    relative = np.linalg.inv(end) @ origin
+    rotvec = Rotation.from_matrix(relative[:3, :3]).as_rotvec()
+    delta = np.r_[rotvec, relative[:3, 3]]
+    mask = np.array(hold if hold is not None else (1, 1, 1, 1, 1, 0), dtype=bool)
+    count = max(
+        1,
+        int(np.ceil(np.linalg.norm(delta[3:]) / 0.01)),
+        int(np.ceil(np.linalg.norm(rotvec) / np.deg2rad(5))),
+    )
+    for i in range(1, count):
+        remaining = delta * (1 - i / count)
+        remaining[mask] = 0
+        step = pose(remaining[3:])
+        step[:3, :3] = Rotation.from_rotvec(remaining[:3]).as_matrix()
+        points.append(end @ step @ offset)
+    return [*points, target]

@@ -16,7 +16,6 @@ TASKS = (
     "insert_HDMI",
     "pull_out_key",
 )
-DOWN = pose([0, 0, 0], [np.pi, 0, 0])
 
 
 @dataclass
@@ -25,14 +24,39 @@ class Task:
 
     name: str
     actors: dict[str, np.ndarray]
-    grasp: np.ndarray
+    grasp_bias: tuple[float, float, float]
     target: np.ndarray
     approach: np.ndarray | None = None
+    pitch: float = 0
     turn: float = 0
     grip_m: float | None = None
     lift_m: float = 0.0
     tilt_rad: float = 0.0
     over_rotate: float = 0.0
+
+    @property
+    def grasp(self) -> np.ndarray:
+        """Nominal grasp used for camera framing before the scene settles."""
+        return self.grasp_at(next(iter(self.actors.values())))
+
+    def grasp_at(self, obj: np.ndarray) -> np.ndarray:
+        """Construct the contact frame from the live actor as in pre_move."""
+        target = obj @ pose(self.grasp_bias)
+        axes = np.eye(3)
+        if self.name == "lift_can":
+            # The original stacks rows, then reads columns for grasp_from/camera_up.
+            x = obj[:3, 0]
+            axes = np.vstack([x, np.cross(x, [0, 0, 1]), [0, 0, 1]])
+        elif self.name in ("lift_bottle", "pull_out_key", "insert_HDMI"):
+            axes = obj[:3, :3]
+        # Pose.add_rotation and add_offset both left-multiply the pitch.
+        z = -axes[:, 2] / np.linalg.norm(axes[:, 2])
+        x = axes[:, 0] / np.linalg.norm(axes[:, 0])
+        basis = np.column_stack((x, np.cross(z, x), z))
+        # Same nearest rotation as transforms3d.mat2quat for nonorthogonal axes.
+        u, _, vt = np.linalg.svd(basis)
+        target[:3, :3] = pose([0, 0, 0], [0, self.pitch, 0])[:3, :3] @ u @ vt
+        return target
 
     @property
     def friction(self) -> float | None:
@@ -135,33 +159,37 @@ def sample(name: str, seed: int) -> Task:
         offset = noise(0.02, 0.05)
         d = int(rng.choice([4, 5, 6]))
         obj = pose([0.7, 0, 0.005 * d + 0.001]) @ offset
-        grasp = (
-            obj
-            @ pose([-0.065, 0, -0.008])
-            @ noise(pitch=(-np.pi / 6, -np.pi / 18))
-            @ DOWN
+        pitch = noise(pitch=(-np.pi / 6, -np.pi / 18))
+        return Task(
+            name,
+            {f"Can_d{d}cm": obj},
+            (-0.065, 0, -0.008),
+            np.eye(4),
+            pitch=np.arcsin(-pitch[2, 0]),
         )
-        return Task(name, {f"Can_d{d}cm": obj}, grasp, np.eye(4))
     if name == "lift_bottle":
         wall = pose([0.75, 0, 0.005])
         obj = wall @ pose([-0.08, 0, 0.03]) @ noise(0.01, 0.05, np.pi / 18)
-        grasp = obj @ pose([-0.13, 0, -0.015]) @ DOWN
-        grasp[:3, :3] = noise(pitch=(-np.pi / 12, 0))[:3, :3] @ grasp[:3, :3]
+        pitch = noise(pitch=(-np.pi / 12, 0))
         return Task(
-            name, {"Bottle": obj, "Wall": wall}, grasp, wall @ pose([-0.08, 0, 0])
+            name,
+            {"Bottle": obj, "Wall": wall},
+            (-0.13, 0, -0.015),
+            wall @ pose([-0.08, 0, 0]),
+            pitch=np.arcsin(-pitch[2, 0]),
         )
     if name == "put_bottle_in_shelf":
         shelf = pose([0.9, 0, 0.01]) @ noise(0.05)
         obj = pose([0.5, 0, 0.01]) @ noise(y=0.03)
-        grasp = (
-            obj @ pose([0, 0, rng.uniform(0.11, 0.12)]) @ noise(pitch=np.pi / 18) @ DOWN
-        )
+        grasp = (0, 0, 0.11 + 0.01 * rng.random())
+        pitch = noise(pitch=np.pi / 18)
         return Task(
             name,
             {"BottleLift": obj, "Shelf": shelf},
             grasp,
             shelf @ pose([-0.2, 0, 0.21]),
-            lift_m=rng.uniform(0.15, 0.2),
+            pitch=np.arcsin(-pitch[2, 0]),
+            lift_m=0.15 + rng.uniform(0, 0.05),
             tilt_rad=-np.pi / 3 - 0.2 * rng.random(),
         )
     if name == "grasp_classify":
@@ -175,7 +203,7 @@ def sample(name: str, seed: int) -> Task:
         return Task(
             name,
             {"RoughPrism" if rough else "PlainPrism": obj, **pads},
-            obj @ pose([0, 0, rng.uniform(0.04, 0.05)]) @ DOWN,
+            (0, 0, 0.04 + 0.01 * rng.random()),
             target,
             grip_m=rng.uniform(0.0065, 0.0075),
         )
@@ -185,7 +213,7 @@ def sample(name: str, seed: int) -> Task:
         offset = noise(0.02, 0.03) if hole else noise(0.005, 0.01)
         slot = pose([0.6, 0, 0.002]) @ offset @ pose([0, 0, 0], [0, 0, yaw])
         obj = pose([0.4, 0, 0.005])
-        grasp = obj @ pose([0, 0, rng.uniform(0.095, 0.1)]) @ DOWN
+        grasp = (0, 0, rng.uniform(0.095, 0.1))
         if hole:
             entry = pose(slot[:3, 3] + [0, 0, 0.1])
             target = entry @ pose(
@@ -208,17 +236,14 @@ def sample(name: str, seed: int) -> Task:
     if name == "insert_HDMI":
         obj = pose([0.4, 0, 0.002])
         slot = pose([0.55, 0, 0.002]) @ noise(0.005, 0.005)
-        grasp = (
-            obj
-            @ pose([0, 0, 0.012], [0, rng.uniform(-np.pi / 18, np.pi / 18), 0])
-            @ DOWN
-        )
+        pitch = rng.uniform(-np.pi / 18, np.pi / 18)
         return Task(
             name,
             {"HDMI": obj, "HDMISlot": slot},
-            grasp,
+            (0, 0, 0.012),
             slot @ pose([0, 0, 0.005]),
             slot @ pose([0, 0, 0.0128]) @ noise(0.005, 0.005),
+            pitch=pitch,
         )
     if name == "pull_out_key":
         base = pose([0.5, 0, 0.002]) @ noise(0.005, 0.005)
@@ -229,7 +254,7 @@ def sample(name: str, seed: int) -> Task:
         return Task(
             name,
             {"Key": obj, "KeySlot": slot},
-            obj @ pose([0, 0, rng.uniform(-0.015, -0.01)]) @ DOWN,
+            (0, 0, rng.uniform(-0.015, -0.01)),
             slot,
             turn=turn,
             over_rotate=rng.uniform(0.09, 0.16),

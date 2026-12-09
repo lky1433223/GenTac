@@ -135,8 +135,9 @@ def _attempt(env: Environment, seed: int) -> dict:
         entry["error"] = str(error)
         print(error, flush=True)
     if env.history:
-        env.capture("end")
-        entry["steps"] = env.steps
+        if env.recording:
+            env.capture("end")
+        entry["steps"] = len(env.actions)
         entry["early_failure"] = env.evaluate()[1]
     return entry
 
