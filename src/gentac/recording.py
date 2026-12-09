@@ -90,7 +90,7 @@ def package(raw: Path, folder: Path, config: dict) -> dict:
                     "marker_id",
                     "indenter_vertices_m",
                     "indenter_faces",
-                } or key.startswith("robot_mesh"):
+                } or key.startswith(("robot_mesh", "actor_mesh_")):
                     group = "geometry"
                 else:
                     group = "state"

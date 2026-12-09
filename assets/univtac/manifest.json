@@ -1,0 +1,790 @@
+{
+  "revision": "0dafa10262e22f486f160a55d6f11aeab12d8e7b",
+  "materials": {
+    "Bar_CircleShell": {
+      "material": "/Bar_CircleShell/Looks/Black",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Cross": {
+      "material": "/Bar_Cross/Looks/Black_005",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Cubehole": {
+      "material": "/Bar_Cubehole/Looks/Black_006",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Cuboid": {
+      "material": "/Bar_Cuboid/Looks/Black_007",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Cylinder": {
+      "material": "/Bar_Cylinder/Looks/Black_008",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Doubleslope": {
+      "material": "/Bar_Doubleslope/Looks/Black_009",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Hemisphere": {
+      "material": "/Bar_Hemisphere/Looks/Black_010",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Line": {
+      "material": "/Bar_Line/Looks/Black_011",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Pacman": {
+      "material": "/Bar_Pacman/Looks/Black_012",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_S": {
+      "material": "/Bar_S/Looks/Black_001",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Sphere": {
+      "material": "/Bar_Sphere/Looks/Black_003",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Squareshell": {
+      "material": "/Bar_Squareshell/Looks/Black_014",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Star": {
+      "material": "/Bar_Star/Looks/Black_002",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Tetrahedron": {
+      "material": "/Bar_Tetrahedron/Looks/Black_002",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bar_Torus": {
+      "material": "/Bar_Torus/Looks/Black_002",
+      "linear_rgb": [
+        0.0065114861354231834,
+        0.0065114861354231834,
+        0.0065114861354231834
+      ],
+      "srgb8": [
+        19,
+        19,
+        19
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Bottle": {
+      "material": "/Bottle/Looks/Orange",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "BottleLift": {
+      "material": "/BottleLift/Looks/Orange_008",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Can_d4cm": {
+      "material": "/Can_d4cm/Looks/Orange_010",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Can_d5cm": {
+      "material": "/Can_d5cm/Looks/Orange",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Can_d6cm": {
+      "material": "/Can_d6cm/Looks/Orange_011",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "GreenPad": {
+      "material": "/GreenPad/Looks/Green",
+      "linear_rgb": [
+        0.12213741987943649,
+        0.7991039752960205,
+        0.09989893436431885
+      ],
+      "srgb8": [
+        98,
+        231,
+        89
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "HDMI": {
+      "material": "/HDMI/Looks/Black_006",
+      "linear_rgb": [
+        0.023153208196163177,
+        0.023153379559516907,
+        0.02315337024629116
+      ],
+      "srgb8": [
+        42,
+        42,
+        42
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "HDMISlot": {
+      "material": "/HDMISlot_low/Looks/Orange",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Hammer": {
+      "material": "/Hammer/Looks/place_holder",
+      "linear_rgb": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "srgb8": [
+        255,
+        255,
+        255
+      ],
+      "alpha": 1.0,
+      "metallic": 1.0,
+      "roughness": 1.0,
+      "has_uv": true
+    },
+    "HoleShelf": {
+      "material": "/HoleShelf/Looks/Purple",
+      "linear_rgb": [
+        0.2917686402797699,
+        0.10702290385961533,
+        0.7991031408309937
+      ],
+      "srgb8": [
+        147,
+        92,
+        231
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.4000000059604645,
+      "has_uv": true
+    },
+    "HoleSlot": {
+      "material": "/HoleSlot/Looks/Purple_002",
+      "linear_rgb": [
+        0.2917686402797699,
+        0.10702290385961533,
+        0.7991031408309937
+      ],
+      "srgb8": [
+        147,
+        92,
+        231
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.4000000059604645,
+      "has_uv": true
+    },
+    "Key": {
+      "material": "/Key/Looks/Orange",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "KeySlot": {
+      "material": "/KeySlot/Looks/Purple",
+      "linear_rgb": [
+        0.2917686402797699,
+        0.10702290385961533,
+        0.7991031408309937
+      ],
+      "srgb8": [
+        147,
+        92,
+        231
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.4000000059604645,
+      "has_uv": true
+    },
+    "LeanSlot": {
+      "material": "/LeanSlot/Looks/Orange_001",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "OrangePad": {
+      "material": "/OrangePad/Looks/Cherry",
+      "linear_rgb": [
+        0.7990987300872803,
+        0.15592657029628754,
+        0.05951130762696266
+      ],
+      "srgb8": [
+        231,
+        110,
+        69
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "PlainPrism": {
+      "material": "/PlainPrism/Looks/Black_001",
+      "linear_rgb": [
+        0.023153208196163177,
+        0.023153379559516907,
+        0.02315337024629116
+      ],
+      "srgb8": [
+        42,
+        42,
+        42
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "RoughPrism": {
+      "material": "/RoughPrism/Looks/Black_001",
+      "linear_rgb": [
+        0.023153208196163177,
+        0.023153379559516907,
+        0.02315337024629116
+      ],
+      "srgb8": [
+        42,
+        42,
+        42
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": false
+    },
+    "Shelf": {
+      "material": "/Shelf/Looks/Purple",
+      "linear_rgb": [
+        0.2917686402797699,
+        0.10702290385961533,
+        0.7991031408309937
+      ],
+      "srgb8": [
+        147,
+        92,
+        231
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.4000000059604645,
+      "has_uv": true
+    },
+    "Stand": {
+      "material": "/Stand/Looks/Material",
+      "linear_rgb": [
+        0.11193132400512695,
+        0.023153064772486687,
+        0.7991030812263489
+      ],
+      "srgb8": [
+        94,
+        42,
+        231
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "TestTube": {
+      "material": "/TestTube/Looks/Black_001",
+      "linear_rgb": [
+        0.023153208196163177,
+        0.023153379559516907,
+        0.02315337024629116
+      ],
+      "srgb8": [
+        42,
+        42,
+        42
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "TestTubeBase": {
+      "material": "/TestTubeBase/Looks/Black_002",
+      "linear_rgb": [
+        0.023153208196163177,
+        0.023153379559516907,
+        0.02315337024629116
+      ],
+      "srgb8": [
+        42,
+        42,
+        42
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "TestTubeHoleSlot": {
+      "material": "/TestTubeHoleSlot/Looks/Purple",
+      "linear_rgb": [
+        0.2917686402797699,
+        0.10702290385961533,
+        0.7991031408309937
+      ],
+      "srgb8": [
+        147,
+        92,
+        231
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.4000000059604645,
+      "has_uv": true
+    },
+    "TestTubeSlot": {
+      "material": "/TestTubeSlot/Looks/Orange",
+      "linear_rgb": [
+        0.7990986704826355,
+        0.21586069464683533,
+        0.04970664158463478
+      ],
+      "srgb8": [
+        231,
+        128,
+        63
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "has_uv": true
+    },
+    "Wall": {
+      "material": "/Wall/Looks/Purple",
+      "linear_rgb": [
+        0.2917686402797699,
+        0.10702290385961533,
+        0.7991031408309937
+      ],
+      "srgb8": [
+        147,
+        92,
+        231
+      ],
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.4000000059604645,
+      "has_uv": true
+    }
+  },
+  "illumination": {
+    "ambient_light": [
+      0.36870631398362047,
+      0.35892685324335666,
+      0.3548977943115497
+    ],
+    "lights": [
+      {
+        "type": "directional",
+        "dir": [
+          0.28200197794866105,
+          0.08743142832943004,
+          -0.9554217025865168
+        ],
+        "color": [
+          0.6493918619442693,
+          0.6931816513495532,
+          1.0
+        ],
+        "intensity": 0.14975916098527228
+      },
+      {
+        "type": "directional",
+        "dir": [
+          -0.6667897216020767,
+          -0.48227569249462765,
+          -0.5681563372828399
+        ],
+        "color": [
+          1.0,
+          0.9849053645112885,
+          0.9795373716448363
+        ],
+        "intensity": 4.239318957443921
+      },
+      {
+        "type": "directional",
+        "dir": [
+          -0.14533627023476106,
+          -0.7921957560276268,
+          -0.5927084044334663
+        ],
+        "color": [
+          0.9251319213670577,
+          0.9444775748849351,
+          1.0
+        ],
+        "intensity": 1.4528891638898491
+      }
+    ]
+  },
+  "source_blobs": {
+    "embodiments/franka/collision_franka.yml": "343ab58f958fc24667da2024e4f16a122ef659d9",
+    "embodiments/franka/curobo.yml": "67216a8e03e33a098baf114508362c3b3158257c",
+    "embodiments/franka/panda.urdf": "db245ac443a45f09be4cb2f5ea3f6f52e3ea2ed9",
+    "embodiments/ur5e/collision_ur5e copy.yml": "aa1b32ec9b7b0eabbc5b2eaa6fc9972e57dab17b",
+    "embodiments/ur5e/collision_ur5e.yml": "ed3d34efcdb6109e59a3663cd46982ae7821ad33",
+    "embodiments/ur5e/configuration/ur5e_temp_base.usd": "49be8a62841f0b6cbda40ca1c1494c518cdaa4ee",
+    "embodiments/ur5e/configuration/ur5e_temp_physics.usd": "49be8a62841f0b6cbda40ca1c1494c518cdaa4ee",
+    "embodiments/ur5e/configuration/ur5e_temp_sensor.usd": "49be8a62841f0b6cbda40ca1c1494c518cdaa4ee",
+    "embodiments/ur5e/curobo.yml": "8ba012eadb64d6c3b772f977810917d6d92788cf",
+    "embodiments/ur5e/ur5e.urdf": "6ec79ad5666fdc13e4a8f8aa3270d6e435e8dab7",
+    "embodiments/ur5e/ur5e_temp.usd": "49be8a62841f0b6cbda40ca1c1494c518cdaa4ee",
+    "objects/Bar_CircleShell.usd": "a23b64339bec2afaf43c6461dd54f3b217213953",
+    "objects/Bar_Cone.usd": "cab0b221fb5f731d18709ad9aa3d09cbe6ad36fe",
+    "objects/Bar_Cross.usd": "c81b571bbebe903465fbba99e05e21c0c8610d8e",
+    "objects/Bar_Cubehole.usd": "771c9bb7ec1bcbae5d7b969c5657ac3e4d9b5b89",
+    "objects/Bar_Cuboid.usd": "5561c5090959da93e326fd9abf6ae11e48d4c65c",
+    "objects/Bar_Cylinder.usd": "422e92c189f9a8318f0a9c115a32f32fb0d9381b",
+    "objects/Bar_Doubleslope.usd": "968e33c252d2ea1de814cfffd68b08c712962c1c",
+    "objects/Bar_Hemisphere.usd": "b918b3135f95fd7528a25c07d89ae8c39c0d9ed3",
+    "objects/Bar_Line.usd": "e419229652f28f1161703d12be7f3a7e901ba43c",
+    "objects/Bar_Pacman.usd": "5354df4bddde1ea2302b179c69685a62ba3fd05a",
+    "objects/Bar_S.usd": "00479a659866fae634f4bd92fae82b6a67dbea8f",
+    "objects/Bar_Sphere.usd": "c269c79347a60a4c4025ee414daaf2311cd0595f",
+    "objects/Bar_Squareshell.usd": "c9db9ee849f8d0cb9d0d4ee23d92842751ac92ec",
+    "objects/Bar_Star.usd": "15512c3006a60cb909cb163c556991454db75ffa",
+    "objects/Bar_Tetrahedron.usd": "f9a0ca55e253fe396e1b84295e0a5ab1af65c2c2",
+    "objects/Bar_Torus.usd": "1527c4a9b5e24a5cfee5dbdd52c446ef4d2d082c",
+    "objects/Bottle.usd": "3b1913e74e0a085f70afa01d33944014b9b37147",
+    "objects/BottleLift.usd": "108b49888416976451991aab469e4d6301add86b",
+    "objects/Can_d4cm.usd": "8ac913e2e379b4ed0b6c40c1228c38b88d8574e7",
+    "objects/Can_d5cm.usd": "e6a411a590b8052a86fb539c74dc74dd5a6b6c04",
+    "objects/Can_d6cm.usd": "7538fdc48efa320e69e16bcffcc4254a760bd29b",
+    "objects/GreenPad.usd": "a3d37cc69fbdac38614040ed2bb750728e8661cd",
+    "objects/HDMI.usd": "4d2e04633faef96eacd9f856abc40a41da6a96cd",
+    "objects/HDMISlot.usd": "f123b3afefef29e8a5f911769ebc2671de1a6c22",
+    "objects/Hammer.usd": "8540578e24e33a28b94fb9d6e1caacd8c1f53f5c",
+    "objects/HoleShelf.usd": "b24e759d9817ee646e9b60fc47817b4a2830c7f4",
+    "objects/HoleSlot.usd": "313384d0b60b0780814f9210273bf0c7f5c990d7",
+    "objects/Key.usd": "36202819cb8d5dc0ab0a9096a865ba97fdbf2d61",
+    "objects/KeySlot.usd": "4b48aecf70ab04e8e14207cbfefe8b3dfd739a2c",
+    "objects/LeanSlot.usd": "9c406de4a920f5772911cd64fa27d9d138153cc9",
+    "objects/OrangePad.usd": "320ec2ebe6facb58795af646b78c1fd24fddd62e",
+    "objects/PlainPrism.usd": "aab01458a418905ddbe7e2f7903ad768abd79811",
+    "objects/RoughPrism.usd": "c68f9b2fb8a168d2f2f41bc62927601bd0b3f852",
+    "objects/Shelf.usd": "f7e3479a0e6a3971b9c291a0b651e9861fbc5c8c",
+    "objects/Stand.usd": "96018bfed705b99b36352ca0e2a6931354d2c228",
+    "objects/TestTube.usd": "97037d646fc3a0d95825948bb956be5967eba3d8",
+    "objects/TestTubeBase.usd": "ea2f20cbfc0d4d504b6f7a3c37f4b8cb5fb85b59",
+    "objects/TestTubeHoleSlot.usd": "be9d91f5490d987f3b76dbfaa30f311fcd1c48e8",
+    "objects/TestTubeSlot.usd": "a3a9ed53d60d4635c454ac8c4dbcd11376549e22",
+    "objects/Wall.usd": "9ffe07c2f762841c35a987f78e7f2839ac710506",
+    "scene/.thumbs/256x256/default_environment.usda.png": "7f36459c6cb2505d3166259ccd78559114768f4c",
+    "scene/.thumbs/256x256/plate.usda.png": "fd20260731599e30b9f8ddc9cbf48606077900fc",
+    "scene/base0.exr": "31be0a99654762ecd9f8b2ae66abc0381d20c661",
+    "scene/default_environment.usda": "cb2a890163e0be96d0f4ba106af5fc9c0e8bff1a",
+    "scene/gridroom_curved.usd": "31e8f8f894ea84f2c0c30e60374fbb49d2a38745",
+    "scene/plate.usda": "ac7cf05248eed17f25f8c04c233b25c8bdadf1b2",
+    "scene/texture/Cherry.mdl": "824990b7f6102e735a48228755c5e5da3d15f120",
+    "scene/texture/Cherry/Cherry_BaseColor.png": "75b7da3d3854dfd3ee3817d1ca08616b1b594c1a",
+    "scene/texture/Cherry/Cherry_N.png": "b4c4c79010b0219070bd280a34ebc5efa50d1b46",
+    "scene/texture/Cherry/Cherry_ORM.png": "27cd4067edcb9cc5a3f9e79578d466f9687bffe6",
+    "scene/texture/Wireframe/WireframeBlur_basecolor.png": "9b128285ad27c404decb217725cd1a2cb7075695",
+    "scene/texture/Wireframe/WireframeBlur_blue.png": "b3b5c9c983fddbd3f438d98a5ea4db34b246bf01",
+    "scene/texture/Wireframe/Wireframe_blue.png": "03b3c5f59df3c98241201ed22fe768dd6b926b8a",
+    "textures/Cherry.mdl": "099fcfbc43cf0e94ea47efe00c115a6cfb48dce2",
+    "textures/Cherry/Cherry_BaseColor.png": "75b7da3d3854dfd3ee3817d1ca08616b1b594c1a",
+    "textures/Cherry/Cherry_N.png": "b4c4c79010b0219070bd280a34ebc5efa50d1b46",
+    "textures/Cherry/Cherry_ORM.png": "27cd4067edcb9cc5a3f9e79578d466f9687bffe6",
+    "textures/color_121212.hdr": "91b6332cf8e4ec8eaa7a368ba4346677dae74032"
+  }
+}

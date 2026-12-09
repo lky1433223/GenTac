@@ -80,9 +80,17 @@ class _Mesh:
     xyz: np.ndarray
     faces: np.ndarray
     color: tuple[int, int, int] | np.ndarray
+    uv: np.ndarray | None = None
+    texture: np.ndarray | None = None
 
     def moved(self, center, rotation):
-        return _Mesh(self.xyz @ rotation.T + center, self.faces, self.color)
+        return _Mesh(
+            self.xyz @ rotation.T + center,
+            self.faces,
+            self.color,
+            self.uv,
+            self.texture,
+        )
 
 
 def _mesh(triangle_mesh, color):
@@ -171,6 +179,7 @@ class _Projection:
 
 def _render_scene(canvas, projection, meshes):
     projected, priorities, faces, colors = [], [], [], []
+    textures = []
     offset = 0
     for mesh in meshes:
         xy, z = projection.transform(mesh.xyz)
@@ -188,6 +197,17 @@ def _render_scene(canvas, projection, meshes):
             visible = np.sum(unit * (eye - triangles[:, 0]), axis=1) > 0
         light = np.clip(unit @ np.array((-0.39, -0.42, 0.82)), 0, 1)
         shade = (0.47 + 0.53 * light)[visible, None]
+        if mesh.texture is not None and mesh.uv is not None:
+            indices = mesh.faces[visible]
+            textures.append(
+                (
+                    sum(map(len, faces)),
+                    mesh.uv[indices],
+                    z[indices],
+                    shade,
+                    mesh.texture,
+                )
+            )
         base_color = np.broadcast_to(mesh.color, (len(mesh.faces), 3))[visible]
         colors.append((base_color * shade).astype(np.uint8))
         faces.append(mesh.faces[visible] + offset)
@@ -204,6 +224,18 @@ def _render_scene(canvas, projection, meshes):
     pixels = np.asarray(canvas).copy()
     visible = ids >= 0
     pixels[visible] = np.concatenate(colors)[ids[visible]]
+    for start, uv, depth, shade, texture in textures:
+        mask = (ids >= start) & (ids < start + len(uv))
+        face = ids[mask] - start
+        bary = weights[mask]
+        if projection.distance is not None:
+            bary *= depth[face]
+            bary /= bary.sum(axis=1, keepdims=True)
+        u, v = np.einsum("ni,nij->nj", bary, uv[face]).T
+        h, w = texture.shape[:2]
+        col = np.rint(u.clip(0, 1) * (w - 1)).astype(int)
+        row = np.rint((1 - v.clip(0, 1)) * (h - 1)).astype(int)
+        pixels[mask] = texture[row, col] * shade[face]
     return Image.fromarray(pixels), visible, weights
 
 
@@ -721,6 +753,7 @@ class PhysicsViews:
         self.tool = _tool(report, arrays) if self.bench is not None else None
         self.table = None
         self.tool_rotations = None
+        self.fixtures = []
         self.tool_centers = None
         self.scene_projection = None
         self.trajectory = arrays.get("object_xyz_m", arrays.get("indenter_center_m"))
@@ -735,7 +768,28 @@ class PhysicsViews:
             self.tool_rotations = self._rotations("indenter_quat_wxyz")
             self.bench.set_tool(self.tool, self.tool_centers, self.tool_rotations)
         if fingers and self.trajectory is not None and report.get("object_size_m"):
-            self.tool = _box(report["object_size_m"], (0, 0, 0), STEEL)
+            if "actor_mesh_0_vertices" in arrays:
+                colors = {"OrangePad": (245, 110, 20), "GreenPad": (25, 166, 66)}
+                colors.update(
+                    {
+                        name: material["srgb8"]
+                        for name, material in report.get("actor_materials", {}).items()
+                    }
+                )
+                self.tool = _Mesh(
+                    arrays["actor_mesh_0_vertices"],
+                    arrays["actor_mesh_0_faces"],
+                    colors.get(report["actors"][0], STEEL),
+                )
+                for i, name in enumerate(report["actors"][1:], start=1):
+                    mesh = _Mesh(
+                        arrays[f"actor_mesh_{i}_vertices"],
+                        arrays[f"actor_mesh_{i}_faces"],
+                        colors.get(name, (149, 154, 165)),
+                    )
+                    self.fixtures.append((mesh, arrays["actor_world"][:, i]))
+            else:
+                self.tool = _box(report["object_size_m"], (0, 0, 0), STEEL)
             self.tool_centers = self.trajectory
             self.tool_rotations = self._rotations("object_quat_wxyz")
             for sensor in self.fingers.values():
@@ -755,7 +809,15 @@ class PhysicsViews:
                 self.table = _box(
                     (8 * span, 8 * span, span / 4), (0, 0, center_z), (100, 94, 83)
                 )
-        if self.fingers and self.robot:
+        if "actor_mesh_plate_rgb" in arrays:
+            self.table = _Mesh(
+                arrays["actor_mesh_plate_vertices"],
+                arrays["actor_mesh_plate_faces"],
+                (255, 255, 255),
+                arrays["actor_mesh_plate_uv"],
+                arrays["actor_mesh_plate_rgb"],
+            )
+        elif self.fingers and self.robot:
             self.table = _box((2.2, 2.2, 0.025), (0, 0, -0.0125), (100, 94, 83))
 
     def _rotations(self, key):
@@ -837,7 +899,10 @@ class PhysicsViews:
         if self.bench is not None:
             local.extend([*self.bench.mount_parts, self.bench.mesh_frame(index)])
             return local, []
-        arm = []
+        arm = [
+            mesh.moved(world[index, :3, 3], world[index, :3, :3])
+            for mesh, world in self.fixtures
+        ]
         for name, parts, centers, orientation in self.robot:
             target = local if name in ("hand", "left_finger", "right_finger") else arm
             target.extend(
@@ -882,6 +947,8 @@ class PhysicsViews:
                     corners = _extent(np.concatenate([part.xyz for part in parts]))
                     positions = corners @ rotations.transpose((0, 2, 1))
                     extrema.extend((positions + centers[:, None, :]).reshape(-1, 3))
+            for mesh, world in self.fixtures:
+                extrema.extend(mesh.moved(world[0, :3, 3], world[0, :3, :3]).xyz)
             max_tool = np.linalg.norm(self.tool.xyz, axis=1).max()
             extrema.extend(
                 _bounds(

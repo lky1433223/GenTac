@@ -191,7 +191,11 @@ def _sample_fem(scene, gels, object_link):
     forces = impulses / (STEP_S / SUBSTEPS)
     positions = pairs.contact_pos.to_numpy()[:count]
     elements = pairs.geom_idx0.to_numpy()[:count]
-    target = pairs.link_idx.to_numpy()[:count] == object_link.idx
+    target = (
+        True
+        if object_link is None
+        else pairs.link_idx.to_numpy()[:count] == object_link.idx
+    )
     result = []
     for gel in gels:
         mask = (
@@ -233,7 +237,19 @@ def _add_fem(scene, spec, mesh_path, position, rotation, quaternion, modulus):
     return gel
 
 
-def _grasp_scene(backend, spec, lift_m, capture_camera, object_size):
+def _grasp_scene(
+    backend,
+    spec,
+    lift_m,
+    capture_camera,
+    object_size,
+    *,
+    rigid_pairs=False,
+    sap_iterations=SAP_ITERATIONS,
+    pcg_iterations=100,
+    rigid_integrator=None,
+    vis_options=None,
+):
     if backend == "fem":
         substeps = SUBSTEPS
         solver_options = {
@@ -248,9 +264,10 @@ def _grasp_scene(backend, spec, lift_m, capture_camera, object_size):
                 enable_fem_self_tet_contact=False,
                 rigid_floor_contact_type="vert",
                 fem_floor_contact_type="none",
-                rigid_rigid_contact_type="none",
+                rigid_rigid_contact_type="tet" if rigid_pairs else "none",
                 sap_taud=0.001,
-                n_sap_iterations=SAP_ITERATIONS,
+                n_sap_iterations=sap_iterations,
+                n_pcg_iterations=pcg_iterations,
                 sap_convergence_atol=1e-14,
                 pcg_threshold=1e-14,
             ),
@@ -273,12 +290,15 @@ def _grasp_scene(backend, spec, lift_m, capture_camera, object_size):
             ),
             "coupler_options": gs.options.LegacyCouplerOptions(rigid_mpm=True),
         }
+    if rigid_integrator is not None:
+        solver_options["rigid_options"] = gs.options.RigidOptions(
+            integrator=rigid_integrator
+        )
     scene = gs.Scene(
         show_viewer=False,
         renderer=gs.renderers.Rasterizer() if capture_camera else None,
-        vis_options=gs.options.VisOptions(
-            shadow=False, ambient_light=(0.35, 0.35, 0.35)
-        ),
+        vis_options=vis_options
+        or gs.options.VisOptions(shadow=False, ambient_light=(0.35, 0.35, 0.35)),
         sim_options=gs.options.SimOptions(dt=STEP_S, substeps=substeps),
         **solver_options,
     )
@@ -720,6 +740,138 @@ def _simulate(
     )
 
 
+def _save_fingers(
+    stage,
+    report,
+    state,
+    frames,
+    tracks,
+    preset,
+    carrier_thickness,
+    substeps,
+    backend_info,
+    hold,
+    force_resolution=(32, 24),
+    reference_m=(0.0, 0.0, 0.0),
+    optics=None,
+    tactile_camera=False,
+):
+    sensor = report["sensor"]
+    backend = "fem" if report["backend"] == "genesis-fem-sap" else "mpm"
+    steps, save_every = report["steps"], report["save_every"]
+    for side, link, history, track in zip(
+        _SIDES, _FINGERS, frames, tracks, strict=True
+    ):
+        origin, rotation, surfaces, points, forces, backend_positions = zip(
+            *history, strict=True
+        )
+        rest, faces, marker_faces, weights, tets = track
+        surface = np.stack(surfaces)
+        backend_positions = np.stack(backend_positions)
+        marker_xyz = np.einsum("fkvi,kv->fki", surface[:, marker_faces], weights)
+        marker_rest = np.einsum("kvi,kv->ki", rest[marker_faces], weights)
+        if not np.isfinite(surface).all() or not np.isfinite(backend_positions).all():
+            raise RuntimeError(f"{side} gel returned nonfinite surface coordinates")
+        offsets = np.r_[0, np.cumsum([len(sample) for sample in points])]
+        contact_points = np.concatenate(points)
+        contact_forces = np.concatenate(forces)
+        loads = contact_series(
+            contact_points,
+            contact_forces,
+            offsets,
+            preset.gel.size_m,
+            force_resolution,
+            reference_m,
+        )
+        sensor_report = {
+            "backend": report["backend"],
+            "frame": "sensor",
+            "step_s": STEP_S,
+            "steps": steps,
+            "save_every": save_every,
+            "gel_volume_m3": preset.gel.volume_m3,
+            "sensor": sensor,
+            "preset_reference": preset.reference,
+            **(
+                {"preset_assumptions": preset.model_notes} if preset.model_notes else {}
+            ),
+            "plate": preset.housing.plate.metadata(preset.gel)
+            if preset.housing.plate
+            else None,
+            "bond_target": "plate" if preset.housing.plate else "housing",
+            "housing": {
+                "center_m": (
+                    0.0,
+                    preset.housing.center_y_m,
+                    -carrier_thickness / 2 - preset.housing.plate_depth_m,
+                ),
+                "size_m": (
+                    *preset.housing.size_m(preset.gel)[:2],
+                    carrier_thickness,
+                ),
+            },
+            "mechanics": backend_info,
+            "mount": {
+                "parent": link,
+                "translation_m": _bond_offset(preset.housing).tolist(),
+                "housing_front_translation_m": _FINGER_OFFSET.tolist(),
+                "rotation_matrix": _FINGER_ROTATION.tolist(),
+            },
+            "gel": asdict(preset.gel),
+            "marker_layout": asdict(preset.markers),
+            "contact": {
+                "source": "SAP rigid-FEM impulses on the gel"
+                if backend == "fem"
+                else "Legacy MPM grid-rigid impulses assigned by side of the gripper midplane",
+                "substep_s": STEP_S / substeps,
+                **contact_metadata(
+                    loads["contact_wrench"], force_resolution, reference_m
+                ),
+            },
+        }
+        arrays = dict(
+            step=state["step"],
+            time_s=state["time_s"],
+            phase=state["phase"],
+            backend_xyz_m=backend_positions,
+            surface_rest_m=rest,
+            surface_xyz_m=surface,
+            surface_faces=faces,
+            marker_id=np.arange(len(marker_rest)),
+            marker_rest_m=marker_rest,
+            marker_xyz_m=marker_xyz,
+            marker_disp_m=marker_xyz - marker_rest,
+            contact_offsets=offsets,
+            contact_points_m=contact_points,
+            contact_forces_n=contact_forces,
+            wrench_reference_m=reference_m,
+            sensor_world_xyz_m=np.stack(origin),
+            sensor_world_rotation=np.stack(rotation),
+            **loads,
+        )
+        if tets is not None:
+            arrays["backend_tets"] = tets
+        _save_run(
+            stage / side,
+            arrays,
+            sensor_report,
+            (optics or preset.camera) if tactile_camera else None,
+            False,
+        )
+        report["sensors"][side] = {
+            "peak_compression_n": sensor_report["contact"]["peak_compression_n"],
+            "max_marker_displacement_m": float(
+                np.linalg.norm(arrays["marker_disp_m"], axis=-1).max()
+            ),
+            "minimum_hold_compression_n": float(
+                np.min(-loads["contact_wrench"][hold, 2])
+            )
+            if hold.any()
+            else None,
+            "final_compression_n": float(-loads["contact_wrench"][-1, 2]),
+        }
+
+
 def run(
     output: Path,
     *,
@@ -907,122 +1059,22 @@ def run(
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".grasp-", dir=output.parent) as scratch:
         stage = Path(scratch)
-        for side, link, history, track in zip(
-            _SIDES, _FINGERS, frames, tracks, strict=True
-        ):
-            origin, rotation, surfaces, points, forces, backend_positions = zip(
-                *history, strict=True
-            )
-            rest, faces, marker_faces, weights, tets = track
-            surface = np.stack(surfaces)
-            backend_positions = np.stack(backend_positions)
-            marker_xyz = np.einsum("fkvi,kv->fki", surface[:, marker_faces], weights)
-            marker_rest = np.einsum("kvi,kv->ki", rest[marker_faces], weights)
-            if (
-                not np.isfinite(surface).all()
-                or not np.isfinite(backend_positions).all()
-            ):
-                raise RuntimeError(f"{side} gel returned nonfinite surface coordinates")
-            offsets = np.r_[0, np.cumsum([len(sample) for sample in points])]
-            contact_points = np.concatenate(points)
-            contact_forces = np.concatenate(forces)
-            loads = contact_series(
-                contact_points,
-                contact_forces,
-                offsets,
-                preset.gel.size_m,
-                force_resolution,
-                reference_m,
-            )
-            sensor_report = {
-                "backend": report["backend"],
-                "frame": "sensor",
-                "step_s": STEP_S,
-                "steps": steps,
-                "save_every": save_every,
-                "gel_volume_m3": preset.gel.volume_m3,
-                "sensor": sensor,
-                "preset_reference": preset.reference,
-                **(
-                    {"preset_assumptions": preset.model_notes}
-                    if preset.model_notes
-                    else {}
-                ),
-                "plate": preset.housing.plate.metadata(preset.gel)
-                if preset.housing.plate
-                else None,
-                "bond_target": "plate" if preset.housing.plate else "housing",
-                "housing": {
-                    "center_m": (
-                        0.0,
-                        preset.housing.center_y_m,
-                        -carrier_thickness / 2 - preset.housing.plate_depth_m,
-                    ),
-                    "size_m": (
-                        *preset.housing.size_m(preset.gel)[:2],
-                        carrier_thickness,
-                    ),
-                },
-                "mechanics": backend_info,
-                "mount": {
-                    "parent": link,
-                    "translation_m": _bond_offset(preset.housing).tolist(),
-                    "housing_front_translation_m": _FINGER_OFFSET.tolist(),
-                    "rotation_matrix": _FINGER_ROTATION.tolist(),
-                },
-                "gel": asdict(preset.gel),
-                "marker_layout": asdict(preset.markers),
-                "contact": {
-                    "source": "SAP rigid-FEM impulses on the gel"
-                    if backend == "fem"
-                    else "Legacy MPM grid-rigid impulses assigned by side of the gripper midplane",
-                    "substep_s": STEP_S / substeps,
-                    **contact_metadata(
-                        loads["contact_wrench"], force_resolution, reference_m
-                    ),
-                },
-            }
-            arrays = dict(
-                step=state["step"],
-                time_s=state["time_s"],
-                phase=state["phase"],
-                backend_xyz_m=backend_positions,
-                surface_rest_m=rest,
-                surface_xyz_m=surface,
-                surface_faces=faces,
-                marker_id=np.arange(len(marker_rest)),
-                marker_rest_m=marker_rest,
-                marker_xyz_m=marker_xyz,
-                marker_disp_m=marker_xyz - marker_rest,
-                contact_offsets=offsets,
-                contact_points_m=contact_points,
-                contact_forces_n=contact_forces,
-                wrench_reference_m=reference_m,
-                sensor_world_xyz_m=np.stack(origin),
-                sensor_world_rotation=np.stack(rotation),
-                **loads,
-            )
-            if tets is not None:
-                arrays["backend_tets"] = tets
-            _save_run(
-                stage / side,
-                arrays,
-                sensor_report,
-                (optics or preset.camera) if tactile_camera else None,
-                False,
-            )
-            report["sensors"][side] = {
-                "peak_compression_n": sensor_report["contact"]["peak_compression_n"],
-                "max_marker_displacement_m": float(
-                    np.linalg.norm(arrays["marker_disp_m"], axis=-1).max()
-                ),
-                "minimum_hold_compression_n": float(
-                    np.min(-loads["contact_wrench"][hold, 2])
-                )
-                if hold.any()
-                else None,
-                "final_compression_n": float(-loads["contact_wrench"][-1, 2]),
-            }
+        _save_fingers(
+            stage,
+            report,
+            state,
+            frames,
+            tracks,
+            preset,
+            carrier_thickness,
+            substeps,
+            backend_info,
+            hold,
+            force_resolution,
+            reference_m,
+            optics,
+            tactile_camera,
+        )
         report["grasp_succeeded"] = (
             hold_count >= 3
             and hold_clearance >= minimum_clearance
