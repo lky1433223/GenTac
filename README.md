@@ -13,7 +13,7 @@ python scripts/render_physics.py output/slide01
 python scripts/review.py output/slide01
 ```
 
-第一条命令只保存物理数据。后面三条彼此独立，Review 可直接读取存档和光学结果，不需要先生成其他 MP4。只想一键运行全流程可执行 `python examples/02_sliding.py`。更多流程见 [10 个完整示例](examples/README.md)。
+第一条命令只保存物理数据。后面三条彼此独立，Review 可直接读取存档和光学结果，不需要先生成其他 MP4。只想一键运行全流程可执行 `python examples/02_sliding.py`。更多流程见 [11 个完整示例](examples/README.md)。
 
 | 入口 | 用途 |
 | --- | --- |
@@ -27,6 +27,19 @@ python scripts/review.py output/slide01
 
 每个脚本可加 `--help`。仿真省略 `--out` 时在 `output/` 下生成带时间戳的目录。相对路径以命令执行目录为准，配置文件中的相对资产路径以该文件所在目录为准。已有结果默认拒绝覆盖。仿真使用 `--overwrite` 会替换整次实验和其下游结果，建议换新目录。渲染仅覆盖所选渲染目录或文件。
 
+## 00 全量实验
+
+[00_full_experiment.py](examples/00_full_experiment.py) 顺序执行 4 款传感器 × 2 个后端 × 15 种压头 × 4 套动作，共 480 组。先在文件顶部删减 `SENSORS`、`BACKENDS`、`SHAPES` 和 `MOTIONS` 即可缩小范围。建议先预览并试跑一组，再按磁盘占用和实测耗时决定批量规模。
+
+```bash
+python examples/00_full_experiment.py --dry-run
+python examples/00_full_experiment.py --out output/full01
+# 中断后或修复某组错误后，复用相同批次目录
+python examples/00_full_experiment.py --resume output/full01
+```
+
+省略 `--out` 时自动创建带时间戳的目录。每组独立存入 `<批次>/<传感器>/<后端>/<压头>/<动作>/`。进度行显示当前组合、序号和预计剩余时间。每组结束后刷新批次根目录的 `summary.csv`，记录状态、耗时、最大下压形变、峰值压缩力、最大交叠和错误。单组失败后继续，结束时如有失败则返回非零退出码。详见[续跑说明](examples/README.md#00-全量实验)。
+
 ## 仿真与动作
 
 ```bash
@@ -37,7 +50,7 @@ python scripts/sim_press.py --config configs/press.yaml
 python scripts/sim_grasp.py --motion lift --out output/grasp01
 ```
 
-- 默认 Mini、FEM、球头下压或 Franka 抬升。台架预设 [press](configs/motions/press.yaml)、[slide](configs/motions/slide.yaml)、[twist](configs/motions/twist.yaml)、[force](configs/motions/force.yaml)，抓取预设 [lift](configs/grasps/lift.yaml)。`--motion ./my.yaml` 可直接换入自定义序列。
+- 默认 Mini、FEM、球头下压或 Franka 抬升。台架预设 [press](configs/motions/press.yaml)、[slide](configs/motions/slide.yaml)、[twist](configs/motions/twist.yaml)、[combined](configs/motions/combined.yaml)、[force](configs/motions/force.yaml)，抓取预设 [lift](configs/grasps/lift.yaml)。`--motion ./my.yaml` 可直接换入自定义序列。
 - 完整实验可复制 [configs/press.yaml](configs/press.yaml)。用 `motion` 引用预设名或文件，也可直接写 `sequence`，二选一。显式 CLI 选择优先。动作与实验文件都有同名配置项时，实验文件优先。
 - `simulation.dt_s` 默认 0.002 秒，Franka 固定为该值。台架默认 100 Hz、双指 50 Hz。每段时长和采样周期必须为时间步的整数倍。除定期采样外还保存初始帧、动作边界和末帧，分析请读取实际 `time_s`。
 - `object.radius_mm`、`object.offset_mm` 指定压头尺寸及初始 XY 偏置。抓取用 `object.size_mm` 和 `mass_kg` 描述方块。FEM 接触模量可通过 `simulation.hydroelastic_modulus_pa` 设置。双指可单独设置 `simulation.surface_grid`。

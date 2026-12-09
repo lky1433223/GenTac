@@ -1,0 +1,11 @@
+control: position
+initial: {clearance_mm: 1}
+sequence:
+  - {action: press, depth_mm: 0.5, duration_s: 0.10}
+  - {action: hold, duration_s: 0.02}
+  - {action: slide, dx_mm: 1, dy_mm: 0, duration_s: 0.05}
+  - {action: hold, duration_s: 0.02}
+  - {action: rotate, axis: z, angle_deg: 30, duration_s: 0.20}
+  - {action: hold, duration_s: 0.02}
+  - {action: release, duration_s: 0.10}
+  - {action: hold, duration_s: 0.02}
