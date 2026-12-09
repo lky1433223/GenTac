@@ -16,7 +16,7 @@ def main() -> None:
         "--device",
         choices=("cpu", "cuda"),
         default="cpu",
-        help="Raster lighting device (default: cpu)",
+        help="Raster rendering device (default: cpu)",
     )
     p.add_argument("--optics", type=Path)
     p.add_argument("--texture", type=Path)

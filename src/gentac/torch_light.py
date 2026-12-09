@@ -9,7 +9,8 @@ from torch import Tensor
 
 from .plate_optics import edge_emitters
 from .refraction import fresnel
-from .shadow import boundary_topology, visible_from_led
+from .shadow import boundary_topology
+from .torch_visibility import visibility
 
 if TYPE_CHECKING:
     from .tactile_camera import CameraSpec
@@ -53,7 +54,7 @@ def _plate_light(
 
 
 class TorchLighting:
-    """Keep fixed emitters on device and reuse CPU visibility for folded surfaces."""
+    """Keep fixed emitters on device and evaluate shadows on the same device."""
 
     def __init__(self, camera: "CameraSpec", span: NDArray, triangles: NDArray) -> None:
         if not torch.cuda.is_available():
@@ -65,7 +66,7 @@ class TorchLighting:
         else:
             samples = [(led.position_m, led.axis, led.rgb, 1.0) for led in camera.leds]
         pos, axes, rgb, weights = map(np.asarray, zip(*samples, strict=True))
-        self.positions = pos
+
         self.pos = _upload(pos)[:, None, :]
         self.axes = _upload(axes)[:, None, :]
         self.rgb = _upload(rgb)[:, None, :]
@@ -73,27 +74,28 @@ class TorchLighting:
         self.diffuse = (
             (1 - camera.gloss) * _upload(np.asarray(camera.diffuse_rgb)) / np.pi
         )
-        self.topology = boundary_topology(triangles)
+        topology = boundary_topology(triangles)
+        self.topology = (
+            None
+            if topology is None
+            else tuple(torch.as_tensor(v, device="cuda") for v in topology)
+        )
 
     @torch.inference_mode()
     def __call__(
         self,
         camera: "CameraSpec",
-        vertices: NDArray,
-        triangles: NDArray,
-        points: NDArray,
-        normals: NDArray,
-        view: NDArray,
-        distance: NDArray,
-        transmission: NDArray,
-        span: NDArray,
-    ) -> NDArray:
+        vertices: Tensor,
+        triangles: Tensor,
+        xyz: Tensor,
+        normal: Tensor,
+        eye: Tensor,
+        dist: Tensor,
+        power: Tensor,
+    ) -> Tensor:
         """Accumulate one frame in float64, bounding temporary light-pixel arrays."""
-        if not len(points):
-            return np.zeros_like(points)
-        xyz, normal, eye, dist, power = map(
-            _upload, (points, normals, view, distance, transmission)
-        )
+        if not len(xyz):
+            return torch.zeros_like(xyz)
         sigma = camera.absorption_m_inv + camera.scattering_m_inv
         alpha2 = camera.roughness**2
 
@@ -102,8 +104,9 @@ class TorchLighting:
 
         nv = _dot(normal, eye).clamp_min(0)
         result = torch.zeros_like(xyz)
-        block = max(1, 1_048_576 // len(points))
-        for start in range(0, len(self.positions), block):
+        # Even a tiny output may have a dense mesh and a large per-light bin grid.
+        block = max(1, 1_048_576 // max(len(xyz), len(triangles), 16384))
+        for start in range(0, len(self.pos), block):
             chunk = slice(start, start + block)
             pos, axis = self.pos[chunk], self.axes[chunk]
             if camera.plate:
@@ -119,20 +122,12 @@ class TorchLighting:
             nh = _dot(normal, half).clamp_min(0)
             distribution = alpha2 / (np.pi * (1 + (alpha2 - 1) * nh**2) ** 2)
             spec = camera.gloss * distribution / (smith(nl) * smith(nv))
-            # Use the same geometric shadow test and depth tolerance as NumPy.
-            mask = np.stack(
-                [
-                    visible_from_led(vertices, triangles, points, source, self.topology)
-                    for source in self.positions[chunk]
-                ]
-            )
-            intensity = (
-                torch.as_tensor(mask, device="cuda") * nl * flux * self.weights[chunk]
-            )
+            mask = visibility(vertices, triangles, xyz, pos, self.topology)
+            intensity = mask * nl * flux * self.weights[chunk]
             result += (
                 intensity[..., None]
                 * self.rgb[chunk]
                 * (self.diffuse + spec[..., None])
             ).sum(dim=0)
         throughput = (nv > 0) * power * torch.exp(-sigma * dist) / camera.ior**2
-        return (result * throughput[:, None]).cpu().numpy()
+        return result * throughput[:, None]

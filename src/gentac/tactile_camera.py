@@ -645,9 +645,10 @@ def prepare_tactile(
         slopes = (np.stack((px, py), axis=-1) - principal) / focal
         if camera.radial_k1 or camera.radial_k2:
             grid = inverse_grid(slopes, focal, camera.radial_k1, camera.radial_k2)
-        origins, refracted, power = rays(
-            slopes, camera_z, camera.interface_z_m, camera.ior, camera.plate
-        )
+        if device != "cuda":
+            origins, refracted, power = rays(
+                slopes, camera_z, camera.interface_z_m, camera.ior, camera.plate
+            )
     directions = np.asarray([light.direction for light in camera.lights]).reshape(-1, 3)
     directions = _unit_vectors(directions)
     light_rgb = np.asarray([light.rgb for light in camera.lights]).reshape(-1, 3)
@@ -668,13 +669,15 @@ def prepare_tactile(
     )
     pixels = np.stack((px / width, py / height), axis=-1)
 
-    lighting = direct_light
+    gpu = None
     if device == "cuda":
         if camera.profile != "raster":
             raise ValueError("--device cuda requires the raster renderer")
-        from .torch_light import TorchLighting
+        from .torch_raster import TorchRaster
 
-        lighting = TorchLighting(camera, material_span, triangles)
+        gpu = TorchRaster(
+            camera, material_span, triangles, material_uv, texture, slopes, grid, focal
+        )
     elif device != "cpu":
         raise ValueError("Expected cpu or cuda")
 
@@ -702,6 +705,15 @@ def prepare_tactile(
                 else max(led.position_m[2] for led in camera.leds) + camera.led_radius_m
             ):
                 raise ValueError("Surface intersects the LED layer")
+            if gpu is not None:
+                rgb, depth, normal, smooth, overlap = gpu(frame, index_frame)
+                if overlap:
+                    overlap_frames.append(index_frame)
+                rgb_frames.append(rgb)
+                depth_frames.append(depth)
+                normals_frames.append(normal)
+                shading_frames.append(smooth)
+                continue
             projected = focal * project_xy(frame) + principal
             sample, interpolate, overlap = _project_surface(
                 projected, triangles, z, px, py
@@ -731,7 +743,7 @@ def prepare_tactile(
                 )
                 depth[valid] = xyz[:, 2] - camera_z
                 if camera.profile == "raster":
-                    shading = lighting(
+                    shading = direct_light(
                         camera,
                         frame,
                         triangles,
@@ -849,7 +861,7 @@ def prepare_tactile(
             normals_frames.append(normal_image)
             shading_frames.append(smooth_image)
 
-        marker_xy = project_xy(markers)
+        marker_xy = gpu.project(markers) if gpu is not None else project_xy(markers)
         if grid is not None:
             marker_xy = distort(marker_xy, camera.radial_k1, camera.radial_k2)
         marker_uv = focal * marker_xy + principal

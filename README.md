@@ -40,7 +40,7 @@ python examples/00_full_experiment.py --resume output/full01
 
 省略 `--out` 时自动创建带时间戳的目录。每组独立存入 `<批次>/<传感器>/<后端>/<压头>/<动作>/`。进度行显示当前组合、序号和预计剩余时间。每组结束后刷新批次根目录的 `summary.csv`，记录状态、耗时、最大下压形变、峰值压缩力、最大交叠和错误。单组失败后继续，结束时如有失败则返回非零退出码。详见[续跑说明](examples/README.md#00-全量实验)。
 
-固定台架默认使用 CPU。Linux 服务器可用 `CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --min-free-gib 15` 显式选择 CUDA。选择不可用时会报错。`GENTAC_DEVICE` 只影响台架 Genesis 仿真。全量示例另加 `--raster-device cuda` 开启 GPU 光照，默认使用 CPU。每组开始前检查批次目录所在文件系统，剩余空间低于指定 GiB 则停止，可用相同参数加 `--resume 批次目录` 接续。
+固定台架默认使用 CPU。Linux 服务器可用 `CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --min-free-gib 15` 显式选择 CUDA。选择不可用时会报错。`GENTAC_DEVICE` 只影响台架 Genesis 仿真。全量示例另加 `--raster-device cuda` 开启 GPU Raster 渲染，默认使用 CPU。每组开始前检查批次目录所在文件系统，剩余空间低于指定 GiB 则停止，可用相同参数加 `--resume 批次目录` 接续。
 
 ### 多 GPU 并行
 
@@ -306,7 +306,11 @@ python scripts/review.py output/slide01 --renders raster_cuda --out output/slide
 CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --raster-device cuda --min-free-gib 15
 ```
 
-`--device cpu` 默认使用 NumPy。`--device cuda` 需要支持 CUDA 的 PyTorch，仅适用于 Raster，设备不可用时显式报错。光源分块并行，折射、介质衰减、菲涅尔透射和 GGX 在 GPU 上用 float64 计算。光源位置、采样密度、22 次折射二分和可见性判据与 CPU 一致。相机投影、网格遮挡、贴图采样、读出及编码仍使用 CPU。设备写入渲染目录的 config.json。批次续跑会复用已有光学结果，只有待渲染的组才会使用新设备。
+`--device cpu` 默认使用 NumPy。`--device cuda` 需要支持 CUDA 的 PyTorch，仅适用于 Raster，设备不可用时显式报错。逐帧网格投影、光栅化、法线、折射、遮挡、GGX 光照积分、贴图采样和相机成像均由 GPU 计算。CPU 准备静态纹理、光源和相机配置，读取物理存档、整理标记坐标、保存数组并编码视频。几何和光照用 float64 计算。光源位置、采样密度、22 次折射二分和遮挡深度容差保持不变。遮挡查询按光源视角分区，在连续投影坐标上逐个检查候选三角形，分区大小不决定阴影分辨率。
+
+像素中心恰好落在三角形共边时，CUDA 深度裁决与 CPU 三角形查找器可能选择相邻的不同面，导致单面法线 `tactile_normal` 不同。着色使用插值后的 `tactile_shading_normal`。显式开启电子噪声时，CUDA 和 NumPy 使用不同的随机数生成器，相同种子不保证跨设备逐像素相同。
+
+设备写入渲染目录的 config.json。批次续跑会复用已有光学结果，只有待渲染的组才会使用新设备。
 
 ### Raster 面光源采样
 

@@ -139,7 +139,7 @@ def main() -> None:
         "--raster-device",
         choices=("cpu", "cuda"),
         default=RASTER_DEVICE,
-        help="Device for Raster lighting only",
+        help="Device for tactile Raster rendering only",
     )
     args = cli.parse_args()
     slots = GPU_WORKERS.copy()
