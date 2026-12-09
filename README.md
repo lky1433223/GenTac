@@ -29,7 +29,7 @@ python scripts/review.py output/slide01
 
 ## 00 全量实验
 
-[00_full_experiment.py](examples/00_full_experiment.py) 顺序执行 4 款传感器 × 2 个后端 × 15 种压头 × 4 套动作，共 480 组。先在文件顶部删减 `SENSORS`、`BACKENDS`、`SHAPES` 和 `MOTIONS` 即可缩小范围。建议先预览并试跑一组，再按磁盘占用和实测耗时决定批量规模。
+[00_full_experiment.py](examples/00_full_experiment.py) 支持串行或多 GPU 并行执行 4 款传感器 × 2 个后端 × 15 种压头 × 4 套动作，共 480 组。先在文件顶部删减 `SENSORS`、`BACKENDS`、`SHAPES` 和 `MOTIONS` 即可缩小范围。建议先预览并试跑一组，再按磁盘占用和实测耗时决定批量规模。
 
 ```bash
 python examples/00_full_experiment.py --dry-run
@@ -41,6 +41,24 @@ python examples/00_full_experiment.py --resume output/full01
 省略 `--out` 时自动创建带时间戳的目录。每组独立存入 `<批次>/<传感器>/<后端>/<压头>/<动作>/`。进度行显示当前组合、序号和预计剩余时间。每组结束后刷新批次根目录的 `summary.csv`，记录状态、耗时、最大下压形变、峰值压缩力、最大交叠和错误。单组失败后继续，结束时如有失败则返回非零退出码。详见[续跑说明](examples/README.md#00-全量实验)。
 
 固定台架默认使用 CPU。Linux 服务器可用 `CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --min-free-gib 15` 显式选择 CUDA。选择不可用时会报错。`GENTAC_DEVICE` 只影响台架 Genesis 仿真。全量示例另加 `--raster-device cuda` 开启 GPU 光照，默认使用 CPU。每组开始前检查批次目录所在文件系统，剩余空间低于指定 GiB 则停止，可用相同参数加 `--resume 批次目录` 接续。
+
+### 多 GPU 并行
+
+在 [00 示例](examples/00_full_experiment.py) 顶部设置 `GPU_WORKERS = {2: 2, 3: 4}`，或用命令行覆盖。默认空字典保留串行行为。下面是配置示例，实际并发数需根据显存和 CPU 负载选择。
+
+```bash
+# 预览只检查计划，不探测硬件，也不创建目录
+python examples/00_full_experiment.py --gpu-workers 2:2 3:4 --dry-run
+# 在 2 号卡并发 2 组、3 号卡并发 4 组，每个进程的数值库线程数设为 4
+python examples/00_full_experiment.py --gpu-workers 2:2 3:4 --cpu-threads 4 --min-free-gib 15 --out output/full02
+# 停止原批次后，可换成单卡两个并发任务继续
+python examples/00_full_experiment.py --gpu-workers 3:2 --min-free-gib 15 --resume output/full02
+```
+
+- 编号按 `nvidia-smi` 的物理 GPU 索引解释，实际启动前检查 PyTorch 可见设备，以 UUID 绑定子进程。已被 `CUDA_VISIBLE_DEVICES` 屏蔽的卡不能使用。每个子进程只看到自己的卡，日志中显示为 `cuda:0`。
+- 指定 GPU 后，Genesis 台架与 Raster 默认都使用 CUDA。可单独加 `--sim-device cpu` 或 `--raster-device cpu`。物理可视化和 Review 仍在 CPU 上运行。`--cpu-threads` 控制 OpenMP、OpenBLAS、MKL、NumExpr 的线程环境变量，不是 CPU 核数硬限制。
+- 每个并发位置按顺序调用各阶段脚本，空闲后从同一队列领取下一组。预览中的分配仅作示意。主进程显示进度、阶段和基于已完成组吞吐量的 ETA，独占更新 `summary.csv`。按 `logs/gpu3-w1.log` 查看调度记录，按 `logs/gelsight_mini-fem-sphere-press.log` 查看单组命令、输出和报错。
+- 同一批次目录仅运行一个调度器。新版本使用目录锁，旧版没有锁，迁移时先停止旧任务。磁盘低于阈值后停止分发，已经在跑的组继续完成，仍会占用空间。Ctrl+C 会中断各子进程，续跑复用已完成的阶段。
 
 ## 仿真与动作
 

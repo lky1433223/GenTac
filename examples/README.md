@@ -24,7 +24,7 @@
 
 ## 00 全量实验
 
-用 `--raster-device cuda` 或把文件顶部的 `RASTER_DEVICE` 改成 `"cuda"` 可启用 PyTorch GPU 光照。默认使用 CPU，仿真设备单独通过 `GENTAC_DEVICE` 设置。
+默认 `GPU_WORKERS = {}` 串行执行。设置 `GPU_WORKERS = {2: 2, 3: 4}` 或传入 `--gpu-workers 2:2 3:4` 可启用 6 个并发任务，仿真和光照均默认使用 CUDA。单卡并发可用 `--gpu-workers 3:2`。文件顶部的 `SIM_DEVICE` 和 `RASTER_DEVICE` 可分别指定 `"cpu"` 或 `"cuda"`，命令行的 `--sim-device`、`--raster-device` 优先。串行且未显式指定设备时，仿真沿用 `GENTAC_DEVICE` 或 CPU，光照用 CPU。详见[多 GPU 并行与日志](../README.md#多-gpu-并行)。
 
 直接编辑 [00_full_experiment.py](00_full_experiment.py) 顶部的四个元组。默认包含 GelSight Mini、GF225、Xense Photon 和 Lab White，不含 N1。压头覆盖 09 中的 14 种形状和额外的方块 `box`。每个组合分别运行 `press`、`slide`、`twist` 和 [combined](../configs/motions/combined.yaml)。连续动作在同一次仿真中下压 0.5 mm、沿 +X 滑动 1 mm、绕 Z 旋转 30° 后释放。每套动作各 120 组，使用 [collection.yaml](../configs/collection.yaml) 中的 4.5 mm 名义半径、250 Hz 采样和完整存档。
 
@@ -39,6 +39,7 @@ MOTIONS = ("combined",)
 
 ```bash
 python examples/00_full_experiment.py --dry-run
+python examples/00_full_experiment.py --gpu-workers 2:2 3:4 --dry-run
 python examples/00_full_experiment.py --out output/full01
 python examples/00_full_experiment.py --resume output/full01
 ```
