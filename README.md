@@ -346,45 +346,49 @@ Mini 标定包 24 帧、假设球半径 2.35 mm、0.0295 mm/px 的检查结果�
 - `tactile.npz` 中的 `tactile_rgb`、`tactile_depth_m`、`tactile_depth_delta_m` 和 `tactile_normal` 共享像素坐标和采样步。深度是相机轴向距离，视野内没有表面的像素用 NaN 表示。法线朝向相机，以传感器系表达。`tactile_normal` 为三角面法线，`tactile_shading_normal` 为中心光线处的平滑法线。
 - `tactile_marker_uv_px` 和 `tactile_marker_disp_px` 保存同一相机下的标记坐标和位移。相机参数记录在渲染目录的 `config.json`。
 
-## UniVTAC 纯刚体动作预览
+## UniVTAC 专家运行与采集
 
 八个任务共用 [UniVTAC 原始资产和材质](assets/univtac/README.md)。窗口、视频和采集相机均自动加载原始物体外观、Cherry 桌板贴图和基于原始 EXR 的近似光照。已打开的窗口需要重启才能加载新资源。旧视频及存档保持原样。
 
-在 Genesis 仿真窗口循环运行翻罐专家，按空格暂停或继续，关闭窗口退出。窗口模式不录制视频。
+八个任务统一使用 `scripts/run_expert.py`。默认 `--sensor rigid` 使用 Genesis 原生双指接触力。指定项目传感器预设时使用 FEM + SAP。两种配置共用任务采样、环境、专家、评分和记录流程。接触几何、反馈和规划碰撞设置会影响实际轨迹。
+
+`--viewer` 在 Genesis 窗口循环运行同一种子，按空格暂停或继续，关闭窗口退出。单独使用时不写文件。
 
 ```bash
-python scripts/preview_expert.py lift_can --seed 0 --viewer
+python scripts/run_expert.py lift_can --seed 0 --viewer
+python scripts/run_expert.py lift_can --sensor gelsight_mini --viewer
+python scripts/run_expert.py lift_can --sensor gf225 --viewer
 ```
 
-如需导出视频，省略 `--viewer`。
+同时省略 `--viewer` 和 `--record` 时导出视频。
 
 ```bash
-python scripts/preview_expert.py lift_can --seed 1
-python scripts/preview_expert.py grasp_classify --seed 1
+python scripts/run_expert.py lift_can --seed 1
+python scripts/run_expert.py grasp_classify --seed 1
 ```
 
 八个任务均可使用同一预览入口。默认使用 CPU、Genesis IK 和 plan_path。需要 OpenGL 和 ffmpeg。每次只执行一个种子，在独立输出目录写入 25 fps 双视角 `preview.mp4` 和 `run.json`。可用 `--out` 指定目录。左侧为机械臂全景，右侧为操作区域。录制从准备阶段开始。若途中规划中断，保留已录片段并记录规划错误。`completed` 只表示专家流程是否走完。
 
-预览直接加载原装 Panda，使用刚体碰撞，不创建外壳、凝胶或触觉相机。为允许接触动作，预览的 Genesis 规划跳过碰撞筛选，仿真执行时保留碰撞。每指挂一个 Genesis `ContactForce`，只读取工件施加的力，取沿手指张开方向的分量。自适应闭合时，两指均达到 3 N 便停止收紧。重力扶正根据角度变化和两指中的较大载荷调节开度，转得慢且载荷高于 1.5 N 时放松，转得快且载荷低于 2.5 N 时收紧，结束后重新闭合再释放。力阈值为刚体预览参数，未与原版触觉深度标定。分拣仍使用专家已知的物体类别和指定开度。窗口和视频共用此逻辑，双指 FEM 触觉采集独立运行。
+`--sensor rigid` 直接加载原装 Panda，使用刚体碰撞，不创建外壳、凝胶或触觉相机。为允许接触动作，刚体模式的 Genesis 规划跳过碰撞筛选，仿真执行时保留碰撞。每指挂一个 Genesis `ContactForce`，只读取工件施加的力，取沿手指张开方向的分量。自适应闭合时，两指均达到 3 N 便停止收紧。重力扶正根据角度变化和两指中的较大载荷调节开度，转得慢且载荷高于 1.5 N 时放松，转得快且载荷低于 2.5 N 时收紧，结束后重新闭合再释放。力阈值为刚体模式参数，未与原版触觉深度标定。分拣仍使用专家已知的物体类别和指定开度。
 
-## UniVTAC 专家采集
+### 采集示范
 
-在仓库根目录使用已安装的 GenTac。以下命令从种子 1 开始采集，成功后可用相同目录回放。每次默认分配独立输出目录。指定已有目录时需显式使用 `--overwrite`。
+`--record` 按成功条数采集，叠加 `--viewer` 可同步查看每次尝试。以下命令从种子 1 开始采集，成功后可用相同目录回放。每次默认分配独立输出目录。指定已有目录时需显式使用 `--overwrite`。
 
 ```bash
-python scripts/collect_expert.py grasp_classify --seed 1 --episodes 1 --max-attempts 3 --keep-failed --out output/classify01
+python scripts/run_expert.py grasp_classify --record --sensor gelsight_mini --seed 1 --episodes 1 --max-attempts 3 --keep-failed --out output/classify01
 python scripts/render_physics.py output/classify01/episode-1 --type scene force --frame 0
 python scripts/render_tactile.py output/classify01/episode-1 --renderer raster
 ```
 
 回放路径中的数字取采集目录 `run.json` 里成功记录的 seed。任务可选 `lift_can`、`lift_bottle`、`put_bottle_in_shelf`、`grasp_classify`、`insert_hole`、`insert_tube`、`insert_HDMI`、`pull_out_key`。对应专家负责翻正罐子、靠墙翻正瓶子、放瓶入架、按粗糙度分拣、判断斜孔方向后插入、纠偏插管、插接 HDMI、转动并拔出钥匙。场景及判据参照 [UniVTAC main 0dafa10](https://github.com/univtac/UniVTAC/tree/0dafa10262e22f486f160a55d6f11aeab12d8e7b/envs)，[资产说明](assets/univtac/README.md) 记录几何处理。
 
-- 默认使用 `--sensor gelsight_mini --device cpu --planner genesis`。物理使用 Genesis FEM + SAP，刚体积分选 Euler，以保留自由物体接触时的角速度。支持 `--device cuda` 和项目传感器预设。换传感器时应检查开口、接触和工作空间。Genesis IK 求解手部目标，`plan_path` 用 RRTConnect 连接关节路点。指定 `--planner curobo` 时需另装支持 MotionGen 的 NVlabs cuRobo 和 NVIDIA CUDA，路径阶段改用 Franka 配置的 `plan_single_js`。两者均使用 GenTac 夹爪几何求 IK。当前沿用抓取场景的简化机器人碰撞设置，规划不保证机械臂与夹具避碰。
+- 默认使用 `--sensor rigid --device cpu --planner genesis`。选择视触觉预设时使用 Genesis FEM + SAP，刚体积分选 Euler，以保留自由物体接触时的角速度。支持 `--device cuda` 和项目传感器预设。换传感器时应检查开口、接触和工作空间。Genesis IK 求解手部目标，`plan_path` 用 RRTConnect 连接关节路点。指定 `--planner curobo` 时需另装支持 MotionGen 的 NVlabs cuRobo 和 NVIDIA CUDA，路径阶段改用 Franka 配置的 `plan_single_js`。两者均使用当前夹爪几何求 IK。当前沿用抓取场景的简化机器人碰撞设置，规划不保证机械臂与夹具避碰。
 - 每个种子独立建场，按上游 `_reset_actors`、`pre_move` 和 `_play_once` 的顺序抽取随机参数。专家从准备完成时的交接帧开始记录。夹具和工件都是可动刚体，墙、孔座、管座、HDMI 座和钥匙槽使用上游高密度设置。放置目标按准备阶段读到的夹具位姿更新。翻罐和翻瓶分别绕工件分四次转 70° 和 75°，入架保留随机抬升、转腕和重力扶正，插管保留试探和二次对准，HDMI 保留 5 mm 和 2 mm 两次推进。专家可读取仿真物体位姿，策略 `observe()` 不返回这些真值。
-- 上游按 120 Hz 定义等待时间，Genesis 用 2 ms 步长取最近的整步数。手部初始位姿统一设在抓取点上方沿接近轴 40 mm 处。原 cuRobo 的接近和姿态约束改用 TCP 路点及关节插值表达。GenTac 的实际手部到 TCP 距离为 101.4 mm，计算原版手部目标和评分时，Photon 参考 XenseWS 的 125 mm，其余采用 131 mm。外部相机按上游配置，腕部相机按 GenTac 夹爪重新安装。
-- 自适应夹持以双指表面相对静止状态的最大局部 Z 向压入量，换算为原版参考深度（mm）。Mini、GF225 和 Photon 分别采用 Mini、GF225 和 XenseWS 的参考距离与阈值，其他预设暂用 Mini 参数。分拣沿用上游 6.5–7.5 mm 的单指关节目标。这些深度与接触参数未做跨引擎标定。原版流程迁移后暂未评估成功率。
-- `--episodes` 指目标成功条数，`--max-attempts` 限制连续尝试的种子数，默认 10。耗尽尝试后保留结果并以非零状态退出。`--keep-failed` 保存已进入示范阶段的失败轨迹。批次清单记录成功与失败的种子及规划错误。
-- 每条轨迹采用 GenTac v2 存档，`physics/state.npz` 保存 `step`、`time_s`、`phase`、`robot_qpos`、`action_qpos`、`tcp_world`、`actor_world` 等。动作是采样时刻刚执行的 7 个关节目标（rad）和单指位置（m）。每个物理步 2 ms，默认每 8 步采样并保留首尾帧和动作边界。完整的 `control_qpos[i]` 将第 i 步推进到第 i+1 步，逐步保存观测用 `--save-every 1`。加 `--cameras` 录制 480 × 270 的外部及腕部相机 RGB 和深度（m），同时保存相机内参和逐帧外参（世界到 OpenCV 相机系），需要可用的 Genesis 图形上下文。双指读数在 `physics/left`、`physics/right`，内相机图像由 `render_tactile.py` 按需计算。
+- 上游按 120 Hz 定义等待时间，Genesis 用 2 ms 步长取最近的整步数。手部初始位姿统一设在抓取点上方沿接近轴 40 mm 处。原 cuRobo 的接近和姿态约束改用 TCP 路点及关节插值表达。GenTac 的实际手部到 TCP 距离为 101.4 mm，计算原版手部目标和评分时，刚体采用 101.4 mm，Photon 参考 XenseWS 的 125 mm，其余视触觉预设采用 131 mm。外部相机按上游配置，腕部相机按 GenTac 夹爪重新安装。
+- 视触觉模式的自适应夹持以双指表面相对静止状态的最大局部 Z 向压入量，换算为原版参考深度（mm）。Mini、GF225 和 Photon 分别采用 Mini、GF225 和 XenseWS 的参考距离与阈值，其他预设暂用 Mini 参数。分拣沿用上游 6.5–7.5 mm 的单指关节目标。这些深度与接触参数未做跨引擎标定。原版流程迁移后暂未评估成功率。
+- `--episodes` 指目标成功条数，`--max-attempts` 限制连续尝试的种子数，默认取 10 和目标条数中的较大值。耗尽尝试后保留结果并以非零状态退出。`--keep-failed` 保存已进入示范阶段的失败轨迹。批次清单记录成功与失败的种子及规划错误。
+- 每条轨迹采用 GenTac v2 存档，`physics/state.npz` 保存 `step`、`time_s`、`phase`、`robot_qpos`、`action_qpos`、`tcp_world`、`actor_world` 等。动作是采样时刻刚执行的 7 个关节目标（rad）和单指位置（m）。每个物理步 2 ms，默认每 8 步采样并保留首尾帧和动作边界。完整的 `control_qpos[i]` 将第 i 步推进到第 i+1 步，逐步保存观测用 `--save-every 1`。加 `--cameras` 录制 480 × 270 的外部及腕部相机 RGB 和深度（m），同时保存相机内参和逐帧外参（世界到 OpenCV 相机系），需要可用的 Genesis 图形上下文。刚体模式直接在 `physics/state.npz` 保存左右指张开方向载荷 `grip_loads_n`（N），不生成凝胶或触觉图像。视触觉模式的双指读数在 `physics/left`、`physics/right`，内相机图像由 `render_tactile.py` 按需计算。
 
 在 Python 中可通过 `gentac.benchmark` 接管同一环境。每个 `Environment` 上下文负责一个种子，`prepare()` 返回后可运行专家或自行调用 `step(action)`。每次 `step` 执行一次物理步，`evaluate(action_count=n)` 返回成功和提前失败两个布尔值，n 为已经执行的策略动作数。策略动作预算按原版策略调用次数计，和物理步数分开。
 

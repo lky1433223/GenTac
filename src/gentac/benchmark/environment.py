@@ -1,4 +1,4 @@
-"""A live Genesis Franka with two independently sampled FEM pads."""
+"""Shared Genesis task environment with rigid or FEM finger feedback."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +25,9 @@ from .assets import (
     lighting,
     plate_geometry,
 )
+from .feedback import DepthFeedback, ForceFeedback
 from .planning import Planner, pose, quat
+from .preview import Preview
 from .tasks import Task
 
 SAP_ITERS = 8
@@ -100,8 +102,6 @@ def add_actors(
 class Environment:
     """Own one seeded scene, its robot, contact feedback and demonstration."""
 
-    rigid_only = False
-
     def __init__(
         self,
         task: Task,
@@ -109,30 +109,48 @@ class Environment:
         planner: str,
         save_every: int,
         cameras: bool = False,
+        *,
+        viewer: bool = False,
+        video: bool = False,
+        record: bool = True,
     ) -> None:
         if save_every < 1:
             raise ValueError("Use a positive sample interval")
+        self._initial_task = replace(task)
         self.task = replace(task)
-        preset = get_sensor(sensor)
-        self.preset = replace(
-            preset,
-            gel=replace(
-                preset.gel,
-                surface_grid=grasp._FEM_SURFACE_GRID,
-                friction=task.friction or preset.gel.friction,
-            ),
-        )
-        self.depth_profile = DEPTH_PROFILES.get(sensor, DEPTH_PROFILES["gelsight_mini"])
-        self.grasp_depth = self.depth_profile[1]
-        if task.name in ("lift_can", "lift_bottle"):
-            self.grasp_depth = {"gelsight_mini": 27.8, "xense_photon": 25.1}.get(
-                sensor, self.grasp_depth
-            )
-            if sensor == "gf225" and task.name == "lift_can":
-                self.grasp_depth = 25.6
-        self.hand_offset = 0.125 if sensor == "xense_photon" else 0.131
+        self.sensor = sensor
+        self.viewer = viewer
+        self.video = video
+        self.save_trajectory = record
+        self.preview = None
+        self.elapsed = 0
+        self.paused = False
         self.slot_initial = None
-        self.offset = grasp._bond_offset(preset.housing)
+        self.preset = None
+        if sensor == "rigid":
+            self.hand_offset = 0.1014
+        else:
+            preset = get_sensor(sensor)
+            self.preset = replace(
+                preset,
+                gel=replace(
+                    preset.gel,
+                    surface_grid=grasp._FEM_SURFACE_GRID,
+                    friction=task.friction or preset.gel.friction,
+                ),
+            )
+            self.depth_profile = DEPTH_PROFILES.get(
+                sensor, DEPTH_PROFILES["gelsight_mini"]
+            )
+            self.grasp_depth = self.depth_profile[1]
+            if task.name in ("lift_can", "lift_bottle"):
+                self.grasp_depth = {"gelsight_mini": 27.8, "xense_photon": 25.1}.get(
+                    sensor, self.grasp_depth
+                )
+                if sensor == "gf225" and task.name == "lift_can":
+                    self.grasp_depth = 25.6
+            self.hand_offset = 0.125 if sensor == "xense_photon" else 0.131
+            self.offset = grasp._bond_offset(preset.housing)
         self.planner_name = planner
         self.save_every = save_every
         self.cameras = cameras
@@ -165,17 +183,14 @@ class Environment:
             self.scene = None
         self.scratch.cleanup()
 
-    def _build(self, folder):
+    def _build_fem(self, folder, viewer_options):
         spec = self.preset.gel
         path, self.thickness = grasp._robot_asset(folder, spec, self.preset.housing)
         start_scene = gs.Scene(show_viewer=False, renderer=None)
         try:
             arm = grasp._add_robot(start_scene, path)
             build_scene(start_scene, capture_camera=False)
-            start = Planner(arm, "genesis").solve(
-                self.task.grasp @ pose([0, 0, -0.04]), grasp._JOINT_START
-            )
-            start[7:] = 0.039
+            start = self._start(Planner(arm, "genesis"))
             arm.set_qpos(start)
             poses = [
                 grasp._sensor_pose(arm.get_link(name), self.offset)
@@ -187,7 +202,7 @@ class Environment:
             "fem",
             spec,
             0,
-            self.cameras,
+            self.cameras or self.video,
             None,
             rigid_pairs=len(self.task.actors) > 1,
             sap_iterations=SAP_ITERS,
@@ -195,6 +210,7 @@ class Environment:
             # Genesis 1.4.6 midpoint integration can discard SAP angular impulses.
             rigid_integrator=gs.integrator.Euler,
             vis_options=lighting(),
+            viewer_options=viewer_options,
         )
         scene = self.scene
         self.robot = grasp._add_robot(scene, path)
@@ -216,52 +232,148 @@ class Environment:
             )
             for p, r in poses
         ]
+        self.feedback = DepthFeedback(self)
+        return start, poses
+
+    def _build_rigid(self, viewer_options):
+        self.substeps = 2
+        self.scene = gs.Scene(
+            show_viewer=self.viewer,
+            viewer_options=viewer_options,
+            sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
+            vis_options=lighting(),
+        )
+        add_support(self.scene)
+        self.robot = self.scene.add_entity(
+            gs.morphs.MJCF(file=grasp._ROBOT_ASSET, collision=True),
+            material=gs.materials.Rigid(gravity_compensation=1.0),
+            name="franka",
+        )
+        self.actors, self.meshes, self.densities = add_actors(
+            self.scene, self.task, None
+        )
+        self.feedback = ForceFeedback(self)
+
+    def _build(self, folder):
+        viewer_options = None
+        if self.viewer:
+            x = self.task.grasp[0, 3]
+            viewer_options = gs.options.ViewerOptions(
+                run_in_thread=False,
+                res=(1100, 720),
+                refresh_rate=30,
+                realtime_factor=0.65,
+                camera_pos=(x + 0.55, -0.85, 0.52),
+                camera_lookat=(x - 0.06, 0, 0.19),
+                camera_fov=35,
+            )
+        if self.preset is None:
+            self._build_rigid(viewer_options)
+        else:
+            start, self.pad_poses = self._build_fem(folder, viewer_options)
+        scene = self.scene
+        if self.video:
+            self.preview = Preview(scene, self.task, self.sensor)
         if self.cameras:
-            # UniVTAC CameraCfg uses OpenGL camera axes and scalar-first quaternions.
-            location, orientation, focal, aperture, near = {
-                "grasp_classify": (
-                    (1.0, 0.0, 0.15),
-                    (0.5, 0.5, 0.5, 0.5),
-                    2.5,
-                    3.6,
-                    0.1,
-                ),
-                "insert_HDMI": (
-                    (0.74, 0.0, 0.066),
-                    (0.512, 0.512, 0.487, 0.487),
-                    2.5,
-                    3.6,
-                    0.1,
-                ),
-            }.get(
-                self.task.name,
-                ((0.554, 1.0, 0.15), (0.0, 0.0, 0.707, 0.707), 1.94, 2.688, 0.01),
-            )
-            axes = Rotation.from_quat(np.roll(orientation, -1)).as_matrix()
-            self.head = scene.add_camera(
-                res=(480, 270),
-                pos=location,
-                lookat=tuple(location - axes[:, 2]),
-                up=tuple(axes[:, 1]),
-                fov=float(
-                    np.rad2deg(2 * np.arctan(aperture * 270 / (2 * focal * 480)))
-                ),
-                near=near,
-                far=100.0,
-                GUI=False,
-            )
-            self.wrist = scene.add_camera(res=(480, 270), GUI=False)
-        build_scene(scene, capture_camera=self.cameras)
+            self._add_cameras()
+        build_scene(scene, capture_camera=self.cameras or self.video or self.viewer)
+        self.planner = Planner(
+            self.robot, self.planner_name, allow_contact=self.preset is None
+        )
+        if self.preset is None:
+            start = self._start(self.planner)
+        self.start = start.copy()
+        self.command = start.copy()
         self.arm, self.digits = grasp._configure_robot(self.robot, start)
+        if self.preset is not None:
+            self._bind_pads()
+        if self.preview:
+            self.preview.capture(0, "start")
+        if self.viewer:
+            from genesis.vis.keybindings import Key, Keybind
+
+            def toggle_pause():
+                self.paused = not self.paused
+
+            scene.viewer.register_keybinds(
+                Keybind(name="Pause expert", key=Key.SPACE, callback=toggle_pause)
+            )
+            print(
+                f"Viewer ready · {self.task.name} · Space to pause or resume",
+                flush=True,
+            )
+
+    def _add_cameras(self):
+        scene = self.scene
+        # UniVTAC CameraCfg uses OpenGL camera axes and scalar-first quaternions.
+        location, orientation, focal, aperture, near = {
+            "grasp_classify": (
+                (1.0, 0.0, 0.15),
+                (0.5, 0.5, 0.5, 0.5),
+                2.5,
+                3.6,
+                0.1,
+            ),
+            "insert_HDMI": (
+                (0.74, 0.0, 0.066),
+                (0.512, 0.512, 0.487, 0.487),
+                2.5,
+                3.6,
+                0.1,
+            ),
+        }.get(
+            self.task.name,
+            ((0.554, 1.0, 0.15), (0.0, 0.0, 0.707, 0.707), 1.94, 2.688, 0.01),
+        )
+        axes = Rotation.from_quat(np.roll(orientation, -1)).as_matrix()
+        self.head = scene.add_camera(
+            res=(480, 270),
+            pos=location,
+            lookat=tuple(location - axes[:, 2]),
+            up=tuple(axes[:, 1]),
+            fov=float(np.rad2deg(2 * np.arctan(aperture * 270 / (2 * focal * 480)))),
+            near=near,
+            far=100.0,
+            GUI=False,
+        )
+        self.wrist = scene.add_camera(res=(480, 270), GUI=False)
+
+    def _start(self, planner):
+        start = planner.solve(self.task.grasp @ pose([0, 0, -0.04]), grasp._JOINT_START)
+        start[7:] = 0.039
+        return start
+
+    def _bind_pads(self):
+        spec = self.preset.gel
         self.fingers = [self.robot.get_link(name) for name in grasp._FINGERS]
         self.tracks = [
             grasp._setup_sensor(
                 "fem", gel, spec, finger, frame, self.preset.markers.positions(spec)
             )
-            for gel, finger, frame in zip(self.gels, self.fingers, poses, strict=True)
+            for gel, finger, frame in zip(
+                self.gels, self.fingers, self.pad_poses, strict=True
+            )
         ]
-        self.planner = Planner(self.robot, self.planner_name)
-        self.command = start.copy()
+
+    def reset(self) -> None:
+        """Replay the same sampled scene in the live viewer."""
+        self.scene.reset()
+        self.task = replace(self._initial_task)
+        self.history.clear()
+        self.actions.clear()
+        self.frames = [[], []]
+        self.paused = False
+        self.command = self.start.copy()
+        self.robot.set_qpos(self.command)
+        self.steps = self.elapsed = 0
+        self.recording = False
+        self.initial_z = self.slot_initial = None
+        self.contacts = [(np.empty((0, 3)), np.empty((0, 3))) for _ in range(2)]
+        if self.preset is not None:
+            self._bind_pads()
+        if self.preview:
+            self.preview.frames.clear()
+            self.preview.capture(0, "start")
 
     @property
     def tcp(self) -> np.ndarray:
@@ -283,31 +395,44 @@ class Environment:
             raise ValueError(
                 "Expected seven joint targets and finger position in [0, .04] m"
             )
+        while self.paused and self.scene.viewer.is_alive():
+            self.scene.viewer.sleep(0.05)
         self.command = np.r_[action, action[7]]
         self.robot.control_dofs_position(self.command[:7], self.arm)
         self.robot.control_dofs_position(self.command[7:], self.digits)
-        for finger, (points, forces) in zip(self.fingers, self.contacts, strict=True):
-            if len(points):
-                torque = np.cross(points - grasp._numpy(finger.get_pos()), forces).sum(
-                    0
-                )
-                self.robot.apply_links_external_wrench(
-                    force=forces.sum(0)[None],
-                    torque=torque[None],
-                    links_idx_local=[finger.idx_local],
-                )
+        if self.preset is not None:
+            for finger, (points, forces) in zip(
+                self.fingers, self.contacts, strict=True
+            ):
+                if len(points):
+                    torque = np.cross(
+                        points - grasp._numpy(finger.get_pos()), forces
+                    ).sum(0)
+                    self.robot.apply_links_external_wrench(
+                        force=forces.sum(0)[None],
+                        torque=torque[None],
+                        links_idx_local=[finger.idx_local],
+                    )
         self.scene.step()
-        self.contacts = grasp._sample_fem(self.scene, self.gels, None)
+        if self.preset is not None:
+            self.contacts = grasp._sample_fem(self.scene, self.gels, None)
+        self.elapsed += 1
+        if self.preview:
+            self.preview.capture(self.elapsed, phase)
         self.steps += 1
-        if self.steps % 100 == 0:
+        if self.save_trajectory and self.steps % 100 == 0:
             print(f"  {phase} step={self.steps}", flush=True)
-        if self.recording:
+        if self.save_trajectory and self.recording:
             self.actions.append(self.command[:8].copy())
             if self.steps % self.save_every == 0:
                 self.capture(phase)
 
     def depth_mm(self) -> np.ndarray:
         """Express maximum inward material displacement on the reference depth scale."""
+        if self.preset is None:
+            raise RuntimeError(
+                "Rigid fingers have no gel depth. Use grip_loads_n from observe()."
+            )
         depths = []
         for index in range(2):
             surface = self._finger(index)[2]
@@ -326,16 +451,20 @@ class Environment:
             transform(self.actors[-1]),
             self.initial_z,
             hand_offset=self.hand_offset,
-            min_depth_mm=float(self.depth_mm().min()),
+            min_depth_mm=self.feedback.min_depth_mm(),
             action_count=action_count,
             slot_initial=self.slot_initial,
         )
 
     def capture(self, phase: str) -> None:
         """Record synchronized post-step state and the command applied to it."""
+        if not self.save_trajectory:
+            return
         if self.history and self.history[-1]["step"] == self.steps:
             return
         self.history.append(self._state(phase))
+        if self.preset is None:
+            return
         for index, frames in enumerate(self.frames):
             frames.append(self._finger(index))
 
@@ -353,6 +482,8 @@ class Environment:
             "tcp_world": self.tcp,
             "actor_world": np.stack([transform(actor) for actor in self.actors]),
         }
+        if isinstance(self.feedback, ForceFeedback):
+            row["grip_loads_n"] = self.feedback.loads_n()
         if self.cameras:
             tcp = self.tcp
             self.wrist.set_pose(
@@ -389,6 +520,7 @@ class Environment:
                 "step",
                 "time_s",
                 "robot_qpos",
+                "grip_loads_n",
                 "tcp_world",
                 "camera_rgb",
                 "camera_depth_m",
@@ -397,6 +529,8 @@ class Environment:
             )
             if key in state
         }
+        if self.preset is None:
+            return obs
         for i, side in enumerate(grasp._SIDES):
             rest, faces, indices, weights = self.tracks[i][:4]
             _, _, surface, points, forces, _ = self._finger(i)
@@ -433,7 +567,7 @@ class Environment:
     def save(
         self, path: Path, seed: int, success: bool, overwrite: bool = False
     ) -> None:
-        """Publish an episode compatible with GenTac tactile rendering."""
+        """Publish the episode with the selected sensor readings."""
         data = {k: np.stack([row[k] for row in self.history]) for k in self.history[0]}
         if any(not np.isfinite(a).all() for a in data.values() if a.dtype.kind == "f"):
             raise RuntimeError("Nonfinite benchmark state")
@@ -457,30 +591,37 @@ class Environment:
                 data[f"actor_mesh_{i}_uv"] = mesh.visual.uv
         mechanics = {
             "actor_density_kg_m3": self.densities,
-            "sap_iterations": SAP_ITERS,
-            "pcg_iterations": PCG_ITERS,
-            "rigid_integrator": "Euler",
-            "reference_depth_profile_mm": self.depth_profile,
-            "grasp_depth_mm": self.grasp_depth,
             "scoring_hand_offset_m": self.hand_offset,
             "fixed_actors": [],
             "rigid_friction": self.task.friction or 0.5,
             "gravity_m_s2": [0, 0, -9.81],
             "substep_s": STEP_S / self.substeps,
-            "bond": "FEM basal vertex constraints attached to each finger",
-            "finger_feedback": "Previous tick SAP contact wrench",
-            "robot_collision": False,
-            "hydroelastic_modulus_pa": grasp._GRASP_HYDROELASTIC_MODULUS_PA,
-            "rigid_coupling_friction": self.preset.gel.friction,
+            "robot_collision": self.preset is None,
         }
+        if self.preset is None:
+            mechanics["finger_feedback"] = "Genesis ContactForce, outward N, left/right"
+        else:
+            mechanics.update(
+                {
+                    "sap_iterations": SAP_ITERS,
+                    "pcg_iterations": PCG_ITERS,
+                    "rigid_integrator": "Euler",
+                    "reference_depth_profile_mm": self.depth_profile,
+                    "grasp_depth_mm": self.grasp_depth,
+                    "bond": "FEM basal vertex constraints attached to each finger",
+                    "finger_feedback": "Previous tick SAP contact wrench",
+                    "hydroelastic_modulus_pa": grasp._GRASP_HYDROELASTIC_MODULUS_PA,
+                    "rigid_coupling_friction": self.preset.gel.friction,
+                }
+            )
         report = {
-            "scenario": "franka_grasp",
+            "scenario": "franka_grasp" if self.preset else "franka_rigid",
             "task": self.task.name,
             "seed": seed,
             "success": success,
             "planner": self.planner_name,
-            "sensor": self.preset.name,
-            "backend": "genesis-fem-sap",
+            "sensor": self.sensor,
+            "backend": "genesis-fem-sap" if self.preset else "genesis-rigid",
             "steps": self.steps,
             "step_s": STEP_S,
             "save_every": self.save_every,
@@ -521,19 +662,20 @@ class Environment:
             report["extrinsics_convention"] = "World to camera, OpenCV axes"
         with staged(path, overwrite, "run.json") as folder, TemporaryDirectory() as tmp:
             raw = Path(tmp)
-            tracks = [(*track[:4], track[5]) for track in self.tracks]
-            grasp._save_fingers(
-                raw,
-                report,
-                data,
-                self.frames,
-                tracks,
-                self.preset,
-                self.thickness,
-                self.substeps,
-                mechanics,
-                np.zeros(len(self.history), bool),
-            )
+            if self.preset is not None:
+                tracks = [(*track[:4], track[5]) for track in self.tracks]
+                grasp._save_fingers(
+                    raw,
+                    report,
+                    data,
+                    self.frames,
+                    tracks,
+                    self.preset,
+                    self.thickness,
+                    self.substeps,
+                    mechanics,
+                    np.zeros(len(self.history), bool),
+                )
             np.savez(raw / "state.npz", **data)
             write_json(raw / "run.json", report)
             package(
@@ -542,7 +684,7 @@ class Environment:
                 {
                     "task": self.task.name,
                     "seed": seed,
-                    "sensor": self.preset.name,
+                    "sensor": self.sensor,
                     "planner": self.planner_name,
                     "recording": {
                         "level": "standard",

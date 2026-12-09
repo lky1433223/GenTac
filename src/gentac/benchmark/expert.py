@@ -1,7 +1,5 @@
 """UniVTAC pre_move and play_once sequences expressed as Genesis TCP goals."""
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -9,22 +7,14 @@ from ..bench import STEP_S
 from .environment import Environment, transform
 from .planning import pose
 
-if TYPE_CHECKING:
-    from .preview import RigidPreview
-
 SOURCE_DT = 1 / 120
 OPEN = 0.039
-# Rigid preview thresholds in newtons per finger. These are independent of
-# the optical depth thresholds used by the original expert.
-RIGID_CLOSE_N = 3.0
-RIGID_ROTATE_MIN_N = 1.5
-RIGID_ROTATE_MAX_N = 2.5
 
 
 class Expert:
     """Run the seeded task with the same preparation and policy boundary as UniVTAC."""
 
-    def __init__(self, env: "Environment | RigidPreview", seed: int) -> None:
+    def __init__(self, env: Environment, seed: int) -> None:
         self.env = env
         self.task = env.task
         self.seed = seed
@@ -64,22 +54,9 @@ class Expert:
             current = e.command[7]
             if abs(current - goal) < 1e-5:
                 break
-            delta = 0.0005
-            if adaptive and direct < 0 and e.rigid_only:
-                loads = e.grip_loads_n()
-                if np.all(loads >= RIGID_CLOSE_N):
-                    break
-                if np.any(loads > 0):
-                    delta = 0.00005
-            elif (
-                adaptive and direct < 0 and any(len(points) for points, _ in e.contacts)
-            ):
-                depth = e.depth_mm()
-                if np.all(depth < e.grasp_depth) and all(len(p) for p, _ in e.contacts):
-                    break
-                delta = min(
-                    0.00005, max(1e-6, np.min(abs(depth - e.grasp_depth)) / 1000)
-                )
+            delta = e.feedback.close_step_m() if adaptive and direct < 0 else 0.0005
+            if delta == 0:
+                break
             q = current + direct * min(delta, abs(goal - current))
             for _ in range(round(SOURCE_DT / STEP_S)):
                 e.step(np.r_[e.command[:7], q], phase)
@@ -141,23 +118,17 @@ class Expert:
 
     def _gravity_rotate(self, axis):
         e = self.env
-        if e.rigid_only:
-            # Negating load makes stronger contact lower the feedback signal,
-            # matching how increasing compression lowers the optical depth.
-            low, high = -RIGID_ROTATE_MAX_N, -RIGID_ROTATE_MIN_N
-        else:
-            low, high = e.depth_profile[2:]
         last = np.arccos(np.clip(axis @ e.obj[2, :3], -1, 1))
         for _ in range(200):
             theta = np.arccos(np.clip(axis @ e.obj[2, :3], -1, 1))
             if theta < 0.05 or theta > last:
                 break
-            signal = -e.grip_loads_n().max() if e.rigid_only else e.depth_mm().min()
+            loosen, tighten = e.feedback.rotation_limits()
             q = e.command[7]
             if abs(theta - last) < 0.05:
-                if signal < high:
+                if loosen:
                     q += 0.0001
-            elif signal > low:
+            elif tighten:
                 q -= 0.0001
             last = theta
             for _ in range(round(5 * SOURCE_DT / STEP_S)):

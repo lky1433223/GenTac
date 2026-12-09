@@ -249,6 +249,7 @@ def _grasp_scene(
     pcg_iterations=100,
     rigid_integrator=None,
     vis_options=None,
+    viewer_options=None,
 ):
     if backend == "fem":
         substeps = SUBSTEPS
@@ -295,7 +296,8 @@ def _grasp_scene(
             integrator=rigid_integrator
         )
     scene = gs.Scene(
-        show_viewer=False,
+        show_viewer=viewer_options is not None,
+        viewer_options=viewer_options,
         renderer=gs.renderers.Rasterizer() if capture_camera else None,
         vis_options=vis_options
         or gs.options.VisOptions(shadow=False, ambient_light=(0.35, 0.35, 0.35)),
