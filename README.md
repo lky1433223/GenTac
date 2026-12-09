@@ -369,7 +369,7 @@ python scripts/run_expert.py grasp_classify --seed 1
 
 八个任务均可使用同一预览入口。默认使用 CPU、Genesis IK 和 plan_path。需要 OpenGL 和 ffmpeg。每次只执行一个种子，在独立输出目录写入 25 fps 双视角 `preview.mp4` 和 `run.json`。可用 `--out` 指定目录。左侧为机械臂全景，右侧为操作区域。录制从准备阶段开始。若途中规划中断，保留已录片段并记录规划错误。`completed` 只表示专家流程是否走完。
 
-`--sensor rigid` 直接加载原装 Panda，使用刚体碰撞，不创建外壳、凝胶或触觉相机。为允许接触动作，刚体模式的 Genesis 规划跳过碰撞筛选，仿真执行时保留碰撞。每指挂一个 Genesis `ContactForce`，只读取工件施加的力，取沿手指张开方向的分量。自适应闭合时，两指均达到 3 N 便停止收紧。重力扶正根据角度变化和两指中的较大载荷调节开度，转得慢且载荷高于 1.5 N 时放松，转得快且载荷低于 2.5 N 时收紧，结束后重新闭合再释放。力阈值为刚体模式参数，未与原版触觉深度标定。分拣仍使用专家已知的物体类别和指定开度。
+`--sensor rigid` 直接加载原装 Panda，使用刚体碰撞，不创建外壳、凝胶或触觉相机。刚体短距离直连逐点检查碰撞，允许手指与目标物接触，遇到其他碰撞时回退到启用碰撞检查的 `plan_path`。大范围运动沿用原有的 `ignore_collision=True` 设置。执行时保留物理碰撞。每指挂一个 Genesis `ContactForce`，只读取工件施加的力，取沿手指张开方向的分量。自适应闭合时，两指均达到 3 N 便停止收紧。重力扶正根据角度变化和两指中的较大载荷调节开度，转得慢且载荷高于 1.5 N 时放松，转得快且载荷低于 2.5 N 时收紧，结束后重新闭合再释放。力阈值为刚体模式参数，未与原版触觉深度标定。分拣仍使用专家已知的物体类别和指定开度。
 
 ### 采集示范
 
@@ -383,7 +383,7 @@ python scripts/render_tactile.py output/classify01/episode-1 --renderer raster
 
 回放路径中的数字取采集目录 `run.json` 里成功记录的 seed。任务可选 `lift_can`、`lift_bottle`、`put_bottle_in_shelf`、`grasp_classify`、`insert_hole`、`insert_tube`、`insert_HDMI`、`pull_out_key`。对应专家负责翻正罐子、靠墙翻正瓶子、放瓶入架、按粗糙度分拣、判断斜孔方向后插入、纠偏插管、插接 HDMI、转动并拔出钥匙。场景及判据参照 [UniVTAC main 0dafa10](https://github.com/univtac/UniVTAC/tree/0dafa10262e22f486f160a55d6f11aeab12d8e7b/envs)，[资产说明](assets/univtac/README.md) 记录几何处理。
 
-- 默认使用 `--sensor rigid --device cpu --planner genesis`。选择视触觉预设时使用 Genesis FEM + SAP，刚体积分选 Euler，以保留自由物体接触时的角速度。支持 `--device cuda` 和项目传感器预设。换传感器时应检查开口、接触和工作空间。Genesis IK 求解手部目标，`plan_path` 用 RRTConnect 连接关节路点。指定 `--planner curobo` 时需另装支持 MotionGen 的 NVlabs cuRobo 和 NVIDIA CUDA，使用 cuRobo 自带 Franka 模型的 `panda_hand` 和 `plan_single`，传入原版接近距离、部分位姿约束和时间缩放。没有复现 Isaac Sim 的 USD 碰撞世界。当前沿用抓取场景的简化机器人碰撞设置，规划不保证机械臂与夹具避碰。
+- 默认使用 `--sensor rigid --device cpu --planner genesis`。选择视触觉预设时使用 Genesis FEM + SAP，刚体积分选 Euler，以保留自由物体接触时的角速度。支持 `--device cuda` 和项目传感器预设。换传感器时应检查开口、接触和工作空间。Genesis IK 求解手部目标。相邻路点的 TCP 位移不超过 50 mm、七个臂关节各自变化不超过 0.25 rad 且目标在关节限位内时，优先按关节角线性插值。其余情况调用 `plan_path`（RRTConnect）。两个分流阈值是 GenTac 的工程选择。FEM 场景沿用关闭机械臂刚体碰撞的设置，直连阶段不预判凝胶接触。指定 `--planner curobo` 时需另装支持 MotionGen 的 NVlabs cuRobo 和 NVIDIA CUDA，使用 cuRobo 自带 Franka 模型的 `panda_hand` 和 `plan_single`，传入原版接近距离、部分位姿约束和时间缩放。没有复现 Isaac Sim 的 USD 碰撞世界。当前沿用抓取场景的简化机器人碰撞设置，规划不保证机械臂与夹具避碰。
 - 每个种子独立建场，按上游 `_reset_actors`、`pre_move` 和 `_play_once` 的顺序抽取随机参数。专家从准备完成时的交接帧开始记录。仅 HDMI 记录最后的 20 个等待周期，其他任务在最终等待前结束采集，等待后评分。`steps` 为已记录物理步数，`evaluation_step` 包含评分前等待。夹具和工件都是可动刚体，墙、孔座、管座、HDMI 座和钥匙槽使用上游高密度设置。放置目标按准备阶段读到的夹具位姿更新。翻罐和翻瓶分别绕工件分四次转 70° 和 75°，入架保留随机抬升、转腕和重力扶正，插管保留试探和二次对准，HDMI 保留 5 mm 和 2 mm 两次推进。专家可读取仿真物体位姿，策略 `observe()` 不返回这些真值。
 - 机械臂从原版关节角 `[0, 0, 0, -2.46, 0, 2.5, 0.741]` rad 开始，两指各 20 mm。工件建场后等待 20 + 5 个原版控制周期，再执行各任务的准备动作。专家按 120 Hz 累计时间映射到 Genesis 的 2 ms 物理步，在每条新控制指令开始时写入关节位置和位置、速度目标。策略接口 `step(action)` 仍每步发送位置目标。Genesis 用工具轴接近路点和手部位姿插值近似 cuRobo 的软约束，路径和绝对耗时可能不同。GenTac 的实际手部到 TCP 距离为 101.4 mm，计算原版手部目标和评分时，刚体采用 101.4 mm，Photon 参考 XenseWS 的 125 mm，其余视触觉预设采用 131 mm。外部相机按上游配置，腕部相机按 GenTac 夹爪重新安装。
 - 视触觉模式的自适应夹持以双指表面相对静止状态的最大局部 Z 向压入量，换算为原版参考深度（mm）。Mini、GF225 和 Photon 分别采用 Mini、GF225 和 XenseWS 的参考距离与阈值，其他预设暂用 Mini 参数。自适应夹持和重力扶正按实际指关节位置反馈。分拣按原版线性插值，单指关节目标为 6.5–7.5 mm。这些深度与接触参数未做跨引擎标定。原版流程迁移后暂未评估成功率。

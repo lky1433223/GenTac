@@ -3,9 +3,12 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from ..grasp import _numpy
+from ..grasp import _FINGERS, _numpy
 
 SOURCE_DT = 1 / 120
+# GenTac routing thresholds for individual IK segments, not UniVTAC task parameters.
+DIRECT_DISTANCE_M = 0.05
+DIRECT_JOINT_RAD = 0.25
 
 
 class PlanningError(RuntimeError):
@@ -28,9 +31,17 @@ def quat(transform: np.ndarray) -> np.ndarray:
 class Planner:
     """Plan for the hand link using the centre between tactile pads as TCP."""
 
-    def __init__(self, robot, backend: str, *, allow_contact: bool = False) -> None:
+    def __init__(self, robot, backend: str, *, contact_actor=None) -> None:
         self.robot = robot
-        self.allow_contact = allow_contact
+        self.allow_contact = contact_actor is not None
+        self.allowed_pairs = set()
+        if contact_actor is not None:
+            self.allowed_pairs = {
+                tuple(sorted((finger.idx, obj.idx)))
+                for name in _FINGERS
+                for finger in robot.get_link(name).geoms
+                for obj in contact_actor.geoms
+            }
         self.hand = robot.get_link("hand")
         self.backend = backend
         if backend == "curobo":
@@ -73,6 +84,41 @@ class Planner:
         goal[7:] = start[7:]
         return goal
 
+    def _direct_clear(self, path):
+        # FEM uses a collision-disabled arm. Gel contact is solved during execution.
+        if not self.allow_contact:
+            return True
+        saved = _numpy(self.robot.get_qpos())
+        try:
+            for q in path[1:]:
+                self.robot.set_qpos(q, zero_velocity=False)
+                if any(
+                    tuple(sorted(pair)) not in self.allowed_pairs
+                    for pair in self.robot.detect_collision()
+                ):
+                    return False
+            return True
+        finally:
+            self.robot.set_qpos(saved, zero_velocity=False)
+            self.robot.detect_collision()
+
+    def _connect(self, start, goal, count, local):
+        if local:
+            direct = np.linspace(start, goal, count)
+            if self._direct_clear(direct):
+                return direct[:, :7]
+        path, valid = self.robot.plan_path(
+            qpos_start=start,
+            qpos_goal=goal,
+            num_waypoints=count,
+            return_valid_mask=True,
+            timeout=3.0,
+            ignore_collision=self.allow_contact and not local,
+        )
+        if not valid.item():
+            raise PlanningError("Genesis plan_path failed")
+        return _numpy(path)[:, :7]
+
     def path(
         self,
         start: np.ndarray,
@@ -89,31 +135,29 @@ class Planner:
         # Genesis has no PoseCostMetric. Sample the approach and constrained
         # hand motion in Cartesian space, then connect IK solutions natively.
         points = _waypoints(current, target, pre_dis, hold)
+        lower, upper = map(_numpy, self.robot.get_dofs_limit())
         segments = []
         q = start
         for point in points:
             goal = self.solve(point, q)
             distance = np.linalg.norm(point[:3, 3] - current[:3, 3])
+            joint_delta = np.max(abs(goal[:7] - q[:7]))
+            local = (
+                distance <= DIRECT_DISTANCE_M + 1e-12
+                and joint_delta <= DIRECT_JOINT_RAD
+                and np.all(goal[:7] >= lower[:7])
+                and np.all(goal[:7] <= upper[:7])
+            )
             duration = (
                 max(
                     distance / 0.16,
-                    np.max(abs(goal[:7] - q[:7])) / 1.5,
+                    joint_delta / 1.5,
                     0.12 / len(points),
                 )
                 / scale
             )
             count = max(2, round(duration / SOURCE_DT) + 1)
-            path, valid = self.robot.plan_path(
-                qpos_start=q,
-                qpos_goal=goal,
-                num_waypoints=count,
-                return_valid_mask=True,
-                timeout=3.0,
-                ignore_collision=self.allow_contact,
-            )
-            if not valid.item():
-                raise PlanningError("Genesis plan_path failed")
-            joints = _numpy(path)[:, :7]
+            joints = self._connect(q, goal, count, local)
             if not np.isfinite(joints).all() or not np.allclose(
                 joints[-1], goal[:7], atol=0.002
             ):

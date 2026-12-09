@@ -279,7 +279,9 @@ class Environment:
             self._add_cameras()
         build_scene(scene, capture_camera=self.cameras or self.video or self.viewer)
         self.planner = Planner(
-            self.robot, self.planner_name, allow_contact=self.preset is None
+            self.robot,
+            self.planner_name,
+            contact_actor=self.actors[0] if self.preset is None else None,
         )
         self.command = HOME.copy()
         self.arm, self.digits = grasp._configure_robot(self.robot, self.command)
