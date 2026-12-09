@@ -112,7 +112,15 @@ def main() -> None:
     paths.add_argument(
         "--resume", type=Path, help="Continue an existing batch directory"
     )
+    cli.add_argument(
+        "--min-free-gib",
+        type=int,
+        default=0,
+        help="Stop between cases below this much free space (GiB)",
+    )
     args = cli.parse_args()
+    if args.min_free_gib < 0:
+        cli.error("--min-free-gib must be nonnegative")
     root = (args.resume or args.out or destination("full")).resolve()
     if args.resume and not root.is_dir():
         cli.error(f"Batch directory not found: {root}")
@@ -123,7 +131,11 @@ def main() -> None:
         cli.error("Selections must be nonempty and unique.")
     run = Run(args.dry_run)
     failed = run_batch(
-        root, cases, lambda out, case: experiment(run, out, case), dry_run=args.dry_run
+        root,
+        cases,
+        lambda out, case: experiment(run, out, case),
+        dry_run=args.dry_run,
+        min_free_gib=args.min_free_gib,
     )
     if failed:
         raise SystemExit(1)

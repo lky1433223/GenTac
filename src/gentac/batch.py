@@ -1,6 +1,7 @@
 """Track a sequential press batch and persist results after every case."""
 
 import csv
+import shutil
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -36,6 +37,7 @@ def run_batch(
     execute: Callable[[Path, tuple[str, ...]], bool],
     *,
     dry_run: bool = False,
+    min_free_gib: int = 0,
 ) -> int:
     """Run selected cases, preserving other rows on resume. Return failure count."""
     summary = root / "summary.csv"
@@ -72,6 +74,14 @@ def run_batch(
             else "estimating"
         )
         print(f"[{index}/{total}] {' / '.join(case)}  ·  ETA {eta}", flush=True)
+        if (
+            not dry_run
+            and min_free_gib
+            and shutil.disk_usage(root).free < min_free_gib * 2**30
+        ):
+            raise SystemExit(
+                f"Less than {min_free_gib} GiB free. Stopping before {out}. Resume with --resume {root}"
+            )
         start = perf_counter()
         changed = False
         row = dict(zip(_KEYS, case, strict=True))

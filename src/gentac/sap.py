@@ -17,6 +17,7 @@ from .bench import (
     add_backing,
     build_scene,
     contact_height,
+    init_bench_device,
     stage_morph,
     validate_bench,
 )
@@ -142,8 +143,7 @@ def open_bench(
     substeps = max(SUBSTEPS, int(np.ceil(dt_s / (STEP_S / SUBSTEPS))))
     mesh = make_gel_mesh(spec, patch)
     one_cell_volume = spec.volume_m3 / (spec.surface_grid - 1) ** 2
-    if not gs._initialized:
-        gs.init(backend=gs.cpu, precision="64", logging_level="warning")
+    init_bench_device()
     with TemporaryDirectory(prefix="gentac-sap-") as scratch:
         mesh_path = Path(scratch) / "gel.obj"
         mesh.export(mesh_path)

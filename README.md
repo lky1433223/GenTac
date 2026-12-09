@@ -40,6 +40,8 @@ python examples/00_full_experiment.py --resume output/full01
 
 省略 `--out` 时自动创建带时间戳的目录。每组独立存入 `<批次>/<传感器>/<后端>/<压头>/<动作>/`。进度行显示当前组合、序号和预计剩余时间。每组结束后刷新批次根目录的 `summary.csv`，记录状态、耗时、最大下压形变、峰值压缩力、最大交叠和错误。单组失败后继续，结束时如有失败则返回非零退出码。详见[续跑说明](examples/README.md#00-全量实验)。
 
+固定台架默认使用 CPU。Linux 服务器可用 `CUDA_VISIBLE_DEVICES=3 GENTAC_DEVICE=cuda python examples/00_full_experiment.py --min-free-gib 15` 显式选择 CUDA。选择不可用时会报错。设备设置仅影响台架 Genesis 仿真，Raster 和视频导出仍使用 CPU。每组开始前检查批次目录所在文件系统，剩余空间低于指定 GiB 则停止，可用相同参数加 `--resume 批次目录` 接续。
+
 ## 仿真与动作
 
 ```bash

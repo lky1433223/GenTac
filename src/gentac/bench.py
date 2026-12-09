@@ -1,5 +1,6 @@
 """Common bench geometry and prescribed target path for both contact solvers."""
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,21 @@ STAGE_MAX_TORQUE_NM = 0.09
 
 
 SHAPES = tuple(TOOLS)
+
+
+def init_bench_device() -> None:
+    """Select an explicit Genesis device for fixed-bench experiments."""
+    import genesis as gs
+
+    name = os.environ.get("GENTAC_DEVICE", "cpu").lower()
+    if name not in ("cpu", "cuda"):
+        raise ValueError("GENTAC_DEVICE must be cpu or cuda")
+    backend = gs.cuda if name == "cuda" else gs.cpu
+    if not gs._initialized:
+        gs.init(backend=backend, precision="64", logging_level="warning")
+    if "GENTAC_DEVICE" in os.environ and gs.backend != backend:
+        raise RuntimeError(f"Requested {name}, but Genesis initialized {gs.backend}")
+    print(f"Genesis backend: {gs.backend} · device: {gs.device}", flush=True)
 
 
 def stage_urdf(

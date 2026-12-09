@@ -29,6 +29,7 @@ from .bench import (
     add_backing,
     build_scene,
     contact_height,
+    init_bench_device,
     stage_morph,
     validate_bench,
 )
@@ -451,8 +452,7 @@ def open_bench(
     particle, grid = _spacing(spec, particle_spacing_m, grid_spacing_m)
     substeps = mpm_substeps(spec, particle, grid, dt_s=dt_s)
     padding = 7 * max(particle, grid)
-    if not gs._initialized:
-        gs.init(backend=gs.cpu, precision="64", logging_level="warning")
+    init_bench_device()
     with TemporaryDirectory(prefix="gentac-mpm-") as scratch:
         scene = gs.Scene(
             show_viewer=False,
