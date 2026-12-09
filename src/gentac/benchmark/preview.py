@@ -18,7 +18,7 @@ from .tasks import Task, sample
 
 
 class RigidPreview:
-    """Contact-enabled Panda with no tactile assets or soft-body solver."""
+    """Rigid Panda with a Genesis contact force sensor on each finger."""
 
     rigid_only = True
     hand_offset = 0.1014
@@ -40,6 +40,22 @@ class RigidPreview:
             name="franka",
         )
         self.actors, _, _ = add_actors(scene, task, None)
+        object_links = {link.idx for link in self.actors[0].links}
+        ignored_links = tuple(
+            link.idx
+            for link in scene.rigid_solver.links
+            if link.idx not in object_links
+        )
+        self.force_sensors = tuple(
+            scene.add_sensor(
+                gs.sensors.ContactForce(
+                    entity_idx=self.robot.idx,
+                    link_idx_local=self.robot.get_link(name).idx_local,
+                    filter_link_idx=ignored_links,
+                )
+            )
+            for name in grasp._FINGERS
+        )
         if not live:
             x = task.grasp[0, 3]
             self.wide = scene.add_camera(
@@ -64,7 +80,6 @@ class RigidPreview:
         )
         self.command[7:] = 0.039
         self.arm, self.digits = grasp._configure_robot(self.robot, self.command)
-        self.fingers = [self.robot.get_link(n).idx for n in grasp._FINGERS]
         self.frames = []
         self.steps = 0
         self.elapsed = 0
@@ -80,13 +95,12 @@ class RigidPreview:
         """Read the free manipulated body's pose."""
         return transform(self.actors[0])
 
-    def bilateral_contact(self) -> bool:
-        """Check both finger links against the manipulated actor only."""
-        contacts = self.robot.get_contacts(with_entity=self.actors[0])
-        links = np.concatenate(
-            [grasp._numpy(contacts[k]).ravel() for k in ("link_a", "link_b")]
+    def grip_loads_n(self) -> np.ndarray:
+        """Read each finger's outward load from the manipulated object, in N."""
+        # Each Panda finger's local +Y is the direction its slider opens.
+        return np.array(
+            [max(0.0, float(sensor.read()[1])) for sensor in self.force_sensors]
         )
-        return all(i in links for i in self.fingers)
 
     def step(self, action: np.ndarray, phase: str) -> None:
         """Drive rigid joints and record at 25 Hz across the expert handoff."""
@@ -165,7 +179,7 @@ def preview(
             report = {
                 "task": task,
                 "seed": seed,
-                "sensor": None,
+                "sensor": "genesis-contact-force",
                 "backend": "genesis-rigid",
                 "planner": planner,
                 "fps": 25,
