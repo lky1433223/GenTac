@@ -80,7 +80,7 @@ class Expert:
         # Atom.place_actor issues one action. Only dis shifts the final pose.
         e = self.env
         obj, tcp = e.obj, e.tcp
-        hand = tcp @ pose([0, 0, -e.hand_offset])
+        hand = tcp @ e.planner.tcp_to_hand
         rotate = _place_rotation(obj, target)
         goal = pose(target[:3, 3] + rotate @ (tcp[:3, 3] - obj[:3, 3]))
         goal[:3, :3] = rotate @ tcp[:3, :3]
@@ -290,11 +290,9 @@ class Expert:
 
     def _rotate_hand(self, rpy, phase, scale=1.0, delay=True, *, hold):
         # Pose.add_rotation("local") left-multiplies orientation at fixed EE origin.
-        hand = self.env.tcp @ pose([0, 0, -self.env.hand_offset])
+        hand = self.env.tcp @ self.env.planner.tcp_to_hand
         hand[:3, :3] = pose([0, 0, 0], rpy)[:3, :3] @ hand[:3, :3]
-        self._move(
-            hand @ pose([0, 0, self.env.hand_offset]), phase, scale, delay, hold=hold
-        )
+        self._move(hand @ self.env.planner.hand_to_tcp, phase, scale, delay, hold=hold)
 
     def run(self) -> bool:
         """Execute the upstream play_once sequence and score its final pose."""

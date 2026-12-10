@@ -130,11 +130,6 @@ class Environment:
     ) -> None:
         if save_every < 1:
             raise ValueError("Use a positive sample interval")
-        if sensor == "rigid" and task.name == "lift_bottle":
-            # The bare Panda's short pads straddle the TCP. Aim at the neck
-            # axis instead of burying the neck 15 mm towards the palm.
-            task = replace(task, grasp_bias=(*task.grasp_bias[:2], 0.0))
-        self._initial_task = replace(task)
         self.task = replace(task)
         self.sensor = sensor
         self.viewer = viewer
@@ -145,9 +140,7 @@ class Environment:
         self.paused = False
         self.slot_initial = None
         self.preset = None
-        if sensor == "rigid":
-            self.hand_offset = 0.1014
-        else:
+        if sensor != "rigid":
             preset = get_sensor(sensor)
             self.preset = replace(
                 preset,
@@ -167,7 +160,6 @@ class Environment:
                 )
                 if sensor == "gf225" and task.name == "lift_can":
                     self.grasp_depth = 25.6
-            self.hand_offset = 0.125 if sensor == "xense_photon" else 0.131
             self.offset = grasp._bond_offset(preset.housing)
         self.planner_name = planner
         self.save_every = save_every
@@ -295,13 +287,21 @@ class Environment:
         if self.cameras:
             self._add_cameras()
         build_scene(scene, capture_camera=self.cameras or self.video or self.viewer)
+        self.command = HOME.copy()
+        self.arm, self.digits = grasp._configure_robot(self.robot, self.command)
+        hand_to_tcp, pad_length = self._grasp_frame()
+        self.contact_mesh = trimesh.load_mesh(
+            ASSETS / (next(iter(self.task.actors)) + ".obj")
+        )
+        self.task.fit_grasp(self.contact_mesh.bounds[1, 2], pad_length)
+        self._initial_task = replace(self.task)
+        self.grasp_world = self.task.grasp
         self.planner = Planner(
             self.robot,
             self.planner_name,
+            hand_to_tcp=hand_to_tcp,
             contact_actor=self.actors[0] if self.preset is None else None,
         )
-        self.command = HOME.copy()
-        self.arm, self.digits = grasp._configure_robot(self.robot, self.command)
         self.robot.control_dofs_position(self.command)
         if self.preset is not None:
             self._bind_pads()
@@ -320,6 +320,40 @@ class Environment:
                 f"Viewer ready · {self.task.name} · Space to pause or resume",
                 flush=True,
             )
+
+    def _grasp_frame(self) -> tuple[np.ndarray, float]:
+        """Locate the midpoint of the two unloaded contact faces at symmetric opening."""
+        world_to_hand = np.linalg.inv(transform(self.robot.get_link("hand")))
+        centers = []
+        lengths = []
+        for name in grasp._FINGERS:
+            finger = self.robot.get_link(name)
+            if self.preset is None:
+                # The Panda MJCF models the pad with boxes and the finger body
+                # with a mesh. Measure only the pad in the finger frame.
+                vertices = np.concatenate(
+                    [
+                        grasp._numpy(g.get_verts())
+                        for g in finger.geoms
+                        if g.type == gs.GEOM_TYPE.BOX
+                    ]
+                )
+                frame = transform(finger)
+                local = (vertices - frame[:3, 3]) @ frame[:3, :3]
+                lo, hi = local.min(axis=0), local.max(axis=0)
+                center = (lo + hi) / 2
+                center[1] = lo[1]
+                point = frame[:3, 3] + frame[:3, :3] @ center
+                lengths.append(hi[2] - lo[2])
+            else:
+                gel = self.preset.gel
+                origin, rotation = grasp._sensor_pose(finger, self.offset)
+                point = origin + rotation[:, 2] * gel.height_at(0.0)
+                lengths.append(gel.size_m[1])
+            centers.append(point)
+        # Keep the hand axes and a fixed tool frame during force control.
+        center = world_to_hand @ np.r_[np.mean(centers, axis=0), 1.0]
+        return pose(center[:3].round(9)), round(float(min(lengths)), 9)
 
     def _add_cameras(self):
         scene = self.scene
@@ -394,8 +428,8 @@ class Environment:
 
     @property
     def tcp(self) -> np.ndarray:
-        """World pose of the centre between the two pad backs."""
-        return transform(self.planner.hand) @ pose([0, 0, 0.1014])
+        """World pose of the nominal grasp centre between the two pads."""
+        return transform(self.planner.hand) @ self.planner.hand_to_tcp
 
     @property
     def obj(self) -> np.ndarray:
@@ -501,7 +535,7 @@ class Environment:
             self.tcp,
             transform(self.actors[-1]),
             self.initial_z,
-            hand_offset=self.hand_offset,
+            hand_z=float(transform(self.planner.hand)[2, 3]),
             min_depth_mm=self.feedback.min_depth_mm(),
             action_count=action_count,
             slot_initial=self.slot_initial,
@@ -627,9 +661,7 @@ class Environment:
         data["control_qpos"] = np.asarray(self.actions).reshape(-1, 8)
         data.update(grasp._robot_mesh(self.robot))
         data.update(plate_geometry())
-        contact_mesh = trimesh.load_mesh(
-            ASSETS / (next(iter(self.task.actors)) + ".obj")
-        )
+        contact_mesh = self.contact_mesh
         data["object_floor_clearance_m"] = np.array(
             [
                 (contact_mesh.vertices @ frame[2, :3]).min() + frame[2, 3]
@@ -644,7 +676,8 @@ class Environment:
                 data[f"actor_mesh_{i}_uv"] = mesh.visual.uv
         mechanics = {
             "actor_density_kg_m3": self.densities,
-            "scoring_hand_offset_m": self.hand_offset,
+            "scoring_hand_offset_m": float(self.planner.hand_to_tcp[2, 3]),
+            "hand_to_tcp": self.planner.hand_to_tcp.tolist(),
             "fixed_actors": [],
             "rigid_friction": self.task.friction or 0.5,
             "gravity_m_s2": [0, 0, -9.81],

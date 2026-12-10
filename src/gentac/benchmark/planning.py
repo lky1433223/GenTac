@@ -31,8 +31,12 @@ def quat(transform: np.ndarray) -> np.ndarray:
 class Planner:
     """Plan for the hand link using the centre between tactile pads as TCP."""
 
-    def __init__(self, robot, backend: str, *, contact_actor=None) -> None:
+    def __init__(
+        self, robot, backend: str, *, hand_to_tcp: np.ndarray, contact_actor=None
+    ) -> None:
         self.robot = robot
+        self.hand_to_tcp = hand_to_tcp
+        self.tcp_to_hand = np.linalg.inv(hand_to_tcp)
         self.allow_contact = contact_actor is not None
         self.allowed_pairs = set()
         if contact_actor is not None:
@@ -65,7 +69,7 @@ class Planner:
 
     def solve(self, tcp: np.ndarray, start: np.ndarray) -> np.ndarray:
         """Solve hand IK while preserving both finger targets."""
-        target = tcp @ pose([0, 0, -0.1014])
+        target = tcp @ self.tcp_to_hand
         solution, residual = self.robot.inverse_kinematics(
             self.hand,
             pos=target[:3, 3].copy(),
@@ -134,7 +138,7 @@ class Planner:
             return self._curobo(start, target, scale, pre_dis, hold)
         # Genesis has no PoseCostMetric. Sample the approach and constrained
         # hand motion in Cartesian space, then connect IK solutions natively.
-        points = _waypoints(current, target, pre_dis, hold)
+        points = _waypoints(current, target, pre_dis, hold, self.hand_to_tcp)
         lower, upper = map(_numpy, self.robot.get_dofs_limit())
         segments = []
         # Contact forces can push the sliders a fraction beyond their stops.
@@ -201,7 +205,7 @@ class Planner:
             jerk=velocity * 0,
             joint_names=[f"panda_joint{i}" for i in range(1, 8)],
         )
-        hand = target @ pose([0, 0, -0.1014])
+        hand = target @ self.tcp_to_hand
         goal = Pose.from_list(
             np.r_[hand[:3, 3], quat(hand)].tolist(), tensor_args=device
         )
@@ -227,7 +231,7 @@ class Planner:
         )
 
 
-def _waypoints(current, target, pre_dis, hold):
+def _waypoints(current, target, pre_dis, hold, offset):
     """Approximate UniVTAC's tool-axis approach and partial-pose costs."""
     if not pre_dis and hold is None:
         return [target]
@@ -236,7 +240,6 @@ def _waypoints(current, target, pre_dis, hold):
         current = target @ pose([0, 0, -pre_dis])
         points.append(current)
     # Interpolate the hand, not the TCP, so a wrist rotation holds hand XYZ.
-    offset = pose([0, 0, 0.1014])
     origin = current @ np.linalg.inv(offset)
     end = target @ np.linalg.inv(offset)
     relative = np.linalg.inv(end) @ origin

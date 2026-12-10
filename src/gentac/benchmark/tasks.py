@@ -34,6 +34,21 @@ class Task:
     tilt_rad: float = 0.0
     over_rotate: float = 0.0
 
+    def fit_grasp(self, top: float, pad_length: float) -> None:
+        """Fit the approach depth to the available pad and object geometry."""
+        x, y, z = self.grasp_bias
+        if self.name in ("lift_can", "lift_bottle"):
+            z = 0.0  # Centre the pads on the horizontal cylinder axis.
+        elif self.name in ("grasp_classify", "insert_hole", "insert_tube"):
+            # Align the palm-side pad edge with the object top at the highest
+            # sampled grasp. Preserve the original downward jitter.
+            upper = 0.05 if self.name == "grasp_classify" else 0.10
+            z = top - pad_length / 2 + (z - upper)
+        elif self.name in ("insert_HDMI", "pull_out_key"):
+            # Keep the pad on the housing or the key head, above the shaft.
+            z = max(z, top - pad_length / 2)
+        self.grasp_bias = (x, y, float(z))
+
     @property
     def grasp(self) -> np.ndarray:
         """Nominal grasp used for camera framing before the scene settles."""
@@ -80,7 +95,7 @@ class Task:
         fixture: np.ndarray,
         initial_z: float,
         *,
-        hand_offset: float = 0.131,
+        hand_z: float,
         min_depth_mm: float = np.inf,
         action_count: int = 0,
         slot_initial: np.ndarray | None = None,
@@ -91,7 +106,6 @@ class Task:
         upright = rel[2, 2]
         slip = abs((np.linalg.inv(tcp) @ obj)[2, 3] - initial_z)
 
-        hand_z = (tcp @ pose([0, 0, -hand_offset]))[2, 3]
         failed = False
         if self.name == "lift_can":
             success = obj[2, 3] < 0.01 and abs(obj[2, 0]) > 0.99
