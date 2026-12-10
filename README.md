@@ -73,7 +73,7 @@ python scripts/sim_grasp.py --motion lift --out output/grasp01
 - 默认 Mini、FEM、球头下压或 Franka 抬升。台架预设 [press](configs/motions/press.yaml)、[slide](configs/motions/slide.yaml)、[twist](configs/motions/twist.yaml)、[combined](configs/motions/combined.yaml)、[force](configs/motions/force.yaml)，抓取预设 [lift](configs/grasps/lift.yaml)。`--motion ./my.yaml` 可直接换入自定义序列。
 - 完整实验可复制 [configs/press.yaml](configs/press.yaml)。用 `motion` 引用预设名或文件，也可直接写 `sequence`，二选一。显式 CLI 选择优先。动作与实验文件都有同名配置项时，实验文件优先。
 - `simulation.dt_s` 默认 0.002 秒，Franka 固定为该值。台架默认 100 Hz、双指 50 Hz。每段时长和采样周期必须为时间步的整数倍。除定期采样外还保存初始帧、动作边界和末帧，分析请读取实际 `time_s`。
-- `object.radius_mm`、`object.offset_mm` 指定压头尺寸及初始 XY 偏置。抓取用 `object.size_mm` 和 `mass_kg` 描述方块。FEM 接触模量可通过 `simulation.hydroelastic_modulus_pa` 设置。双指可单独设置 `simulation.surface_grid`。
+- `object.radius_mm`、`object.offset_mm` 指定压头尺寸及初始 XY 偏置。抓取用 `object.size_mm` 和 `mass_kg` 描述方块。FEM 接触模量可通过 `simulation.hydroelastic_modulus_pa` 设置，缺省值为台架 2 MPa、抓取 35 kPa。双指沿用传感器的基础网格，普通抓取可显式设置 `simulation.surface_grid`。
 
 自定义位控实验可直接保存为 YAML，以 `--config` 传入。
 
@@ -370,6 +370,8 @@ python scripts/run_expert.py grasp_classify --seed 1
 八个任务均可使用同一预览入口。默认使用 CPU、Genesis IK 和 plan_path。需要 OpenGL 和 ffmpeg。每次只执行一个种子，在独立输出目录写入 25 fps 双视角 `preview.mp4` 和 `run.json`。可用 `--out` 指定目录。左侧为机械臂全景，右侧为操作区域。录制从准备阶段开始。若途中规划中断，保留已录片段并记录规划错误。`completed` 只表示专家流程是否走完。
 
 夹取中心（TCP）在建场后由左右指对称张开时的接触面中心取中点，坐标轴沿用 `hand`。裸指取 Panda 指垫碰撞盒，视触觉取实际安装位姿和未受压凝胶表面中心。该变换在本轮仿真中固定，供 Genesis IK、cuRobo、转腕、放置和 TCP 读数共用。评分直接读取 `hand` 高度。当前裸指中心距手部 102.9 mm，五款凝胶共用安装基准，均为 101.4 mm。板厚和胶厚沿夹持方向延伸，在对称安装时不改变中点。
+
+视触觉模式沿用传感器预设的凝胶基础网格与摩擦。UniVTAC 任务指定的摩擦系数应用于刚体工件侧。双指记录在 `run.json` 的 `mechanics` 分别写入 `surface_grid`、`gel_friction` 和 `rigid_coupling_friction`。
 
 抓点根据工件碰撞网格和有效指垫长度调整，属于 GenTac 的跨夹具适配。翻罐与翻瓶对准横放工件的轴线。分拣和两项试管任务将最高抓点放在工件顶端以下半个指垫长度处，分别保留向下 0–10 mm 和 0–5 mm 的随机偏移。HDMI 和钥匙的抓点高度下限为工件顶端减半个指垫长度，低于此下限的采样会被截断。入架继续使用原版瓶颈抓点。这里的有效长度为裸指接触盒或凝胶沿手指纵向的长度。
 

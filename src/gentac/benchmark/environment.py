@@ -54,7 +54,7 @@ def transform(link) -> np.ndarray:
 
 
 def add_actors(
-    scene: gs.Scene, task: Task, coupling: float | None
+    scene: gs.Scene, task: Task, coupling_friction: float | None
 ) -> tuple[list, list, list]:
     """Build the same task assets for rigid and FEM scenes."""
     actors = []
@@ -76,14 +76,14 @@ def add_actors(
         props = MATERIALS[name]
         color = (*[v / 255 for v in props["srgb8"]], props["alpha"])
         geometry = {}
-        if coupling is None and name in SOCKETS:
+        if coupling_friction is None and name in SOCKETS:
             geometry = {"convexify": False, "watertighten": None}
-        elif coupling is None and name in BOTTLES:
+        elif coupling_friction is None and name in BOTTLES:
             geometry = {
                 "decompose_object_error_threshold": 0.0,
                 "coacd_options": gs.options.CoacdOptions(threshold=0.02),
             }
-        elif coupling is not None:
+        elif coupling_friction is not None:
             geometry = {"convexify": False}
         actor = scene.add_entity(
             gs.morphs.Mesh(
@@ -97,8 +97,8 @@ def add_actors(
             material=gs.materials.Rigid(
                 rho=density,
                 friction=task.friction or 0.5,
-                coup_friction=coupling or 0.5,
-                needs_coup=coupling is not None,
+                coup_friction=(0.5 if coupling_friction is None else coupling_friction),
+                needs_coup=coupling_friction is not None,
             ),
             surface=gs.surfaces.Default(
                 color=color,
@@ -141,14 +141,12 @@ class Environment:
         self.slot_initial = None
         self.preset = None
         if sensor != "rigid":
-            preset = get_sensor(sensor)
-            self.preset = replace(
-                preset,
-                gel=replace(
-                    preset.gel,
-                    surface_grid=grasp._FEM_SURFACE_GRID,
-                    friction=task.friction or preset.gel.friction,
-                ),
+            self.preset = get_sensor(sensor)
+            # Task coefficients describe the object side, independently of the gel.
+            self.actor_coupling_friction = (
+                self.task.friction
+                if self.task.friction is not None
+                else self.preset.gel.friction
             )
             self.depth_profile = DEPTH_PROFILES.get(
                 sensor, DEPTH_PROFILES["gelsight_mini"]
@@ -160,7 +158,7 @@ class Environment:
                 )
                 if sensor == "gf225" and task.name == "lift_can":
                     self.grasp_depth = 25.6
-            self.offset = grasp._bond_offset(preset.housing)
+            self.offset = grasp._bond_offset(self.preset.housing)
         self.planner_name = planner
         self.save_every = save_every
         self.cameras = cameras
@@ -226,7 +224,7 @@ class Environment:
         self.robot = grasp._add_robot(scene, path)
         add_support(scene)
         self.actors, self.meshes, self.densities = add_actors(
-            scene, self.task, spec.friction
+            scene, self.task, self.actor_coupling_friction
         )
         mesh_path = folder / "gel.obj"
         grasp.make_gel_mesh(spec).export(mesh_path)
@@ -697,7 +695,9 @@ class Environment:
                     "bond": "FEM basal vertex constraints attached to each finger",
                     "finger_feedback": "Previous tick SAP contact wrench",
                     "hydroelastic_modulus_pa": grasp._GRASP_HYDROELASTIC_MODULUS_PA,
-                    "rigid_coupling_friction": self.preset.gel.friction,
+                    "surface_grid": self.preset.gel.surface_grid,
+                    "gel_friction": self.preset.gel.friction,
+                    "rigid_coupling_friction": self.actor_coupling_friction,
                 }
             )
         report = {

@@ -38,7 +38,6 @@ _BLOCK_SIZE_M = (0.022, 0.031, 0.038)
 _BLOCK_CENTER_M = (0.48, 0.0, _BLOCK_SIZE_M[2] / 2)
 _BLOCK_DENSITY = 350.0
 _OBJECT_COUP_SOFTNESS_M = 0.0003
-_FEM_SURFACE_GRID = 9
 _GRASP_HYDROELASTIC_MODULUS_PA = 35_000.0
 _JOINT_START = np.array([0.0, 0.3, 0.0, -2.1, 0.0, 2.4, 0.7854, _OPEN_M, _OPEN_M])
 _HAND_QUAT = (0.0, 1.0, 0.0, 0.0)
@@ -548,6 +547,8 @@ def _simulate(
                 young_pa=spec.young_pa,
                 poisson=spec.poisson,
                 density_kg_m3=spec.density,
+                surface_grid=spec.surface_grid,
+                gel_friction=spec.friction,
                 rigid_coupling_friction=spec.friction,
             )
             robot = _add_robot(scene, robot_path)
@@ -913,8 +914,6 @@ def run(
         and optics.plate != preset.housing.plate
     ):
         raise ValueError("Physical and optical support plates must match")
-    if surface_grid is None and backend == "fem":
-        surface_grid = _FEM_SURFACE_GRID
     if surface_grid is not None:
         if surface_grid < 3:
             raise ValueError("Use at least three nodes per gel surface axis")
