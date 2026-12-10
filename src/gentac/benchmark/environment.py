@@ -130,6 +130,10 @@ class Environment:
     ) -> None:
         if save_every < 1:
             raise ValueError("Use a positive sample interval")
+        if sensor == "rigid" and task.name == "lift_bottle":
+            # The bare Panda's short pads straddle the TCP. Aim at the neck
+            # axis instead of burying the neck 15 mm towards the palm.
+            task = replace(task, grasp_bias=(*task.grasp_bias[:2], 0.0))
         self._initial_task = replace(task)
         self.task = replace(task)
         self.sensor = sensor
