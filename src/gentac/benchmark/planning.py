@@ -137,7 +137,10 @@ class Planner:
         points = _waypoints(current, target, pre_dis, hold)
         lower, upper = map(_numpy, self.robot.get_dofs_limit())
         segments = []
-        q = start
+        # Contact forces can push the sliders a fraction beyond their stops.
+        # Only the planning copy is bounded. The solver owns the live fingers.
+        q = start.copy()
+        q[7:] = np.clip(q[7:], lower[7:], upper[7:])
         for point in points:
             goal = self.solve(point, q)
             distance = np.linalg.norm(point[:3, 3] - current[:3, 3])
@@ -162,6 +165,20 @@ class Planner:
                 joints[-1], goal[:7], atol=0.002
             ):
                 raise PlanningError("Invalid path endpoint")
+            # RRTConnect can leave a sharp detour even on a clear transfer.
+            # Shortcut only while touching the workpiece, retaining the planned
+            # duration and falling back to the original path on any obstruction.
+            if (
+                not local
+                and self.allow_contact
+                and any(
+                    tuple(sorted(pair)) in self.allowed_pairs
+                    for pair in self.robot.detect_collision()
+                )
+            ):
+                direct = np.linspace(q, goal, count)
+                if self._direct_clear(direct):
+                    joints = direct[:, :7]
             segments.append(joints[1:] if segments else joints)
             q, current = goal, point
         joints = np.concatenate(segments)

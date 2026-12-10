@@ -15,10 +15,17 @@ class ForceFeedback:
     """Measure the manipulated object's opening force on each Panda finger."""
 
     # Per-finger drive for rigid previews, not a measured UniVTAC force.
-    GRIP_N = 3.0
+    DEFAULT_GRIP_N = 3.0
+    # Both fingers retained load at the end of each pivot on CPU, seed 0.
+    BOTTLE_PIVOT_N = 5.0
     ROTATION_STEP_N = 0.2  # 0.1 mm at the Panda finger gain of 2000 N/m.
 
     def __init__(self, env: "Environment") -> None:
+        self.grip_n = (
+            self.BOTTLE_PIVOT_N
+            if env.task.name == "lift_bottle"
+            else self.DEFAULT_GRIP_N
+        )
         self.drive_n: float | None = None
         object_links = {link.idx for link in env.actors[0].links}
         ignored = tuple(
@@ -44,7 +51,7 @@ class ForceFeedback:
     def close_step_m(self) -> float | None:
         """Approach in position mode, then hold inward force at first contact."""
         if self.drive_n is not None or np.any(self.loads_n() > 0):
-            self.drive_n = self.GRIP_N
+            self.drive_n = self.grip_n
             return None
         return 0.0005
 
@@ -54,10 +61,10 @@ class ForceFeedback:
             self.drive_n = None
         elif self.drive_n is not None:
             if phase == "close":
-                self.drive_n = self.GRIP_N
+                self.drive_n = self.grip_n
             elif phase == "gravity_rotate":
                 change = np.sign(delta_m) * self.ROTATION_STEP_N
-                self.drive_n = float(np.clip(self.drive_n - change, 0, self.GRIP_N))
+                self.drive_n = float(np.clip(self.drive_n - change, 0, self.grip_n))
 
     def rotation_limits(self) -> tuple[bool, bool]:
         """Return whether to loosen on slow rotation or tighten on fast rotation."""

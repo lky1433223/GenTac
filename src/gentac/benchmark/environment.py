@@ -31,6 +31,9 @@ from .preview import Preview
 from .tasks import Task
 
 HOME = np.array([0.0, 0.0, 0.0, -2.46, 0.0, 2.5, 0.741, 0.02, 0.02])
+# A single hull fills these bores and tapers the cylindrical bottle necks.
+SOCKETS = {"TestTubeBase", "TestTubeHoleSlot", "TestTubeSlot", "HDMISlot", "KeySlot"}
+BOTTLES = {"Bottle", "BottleLift"}
 SAP_ITERS = 8
 PCG_ITERS = 16
 # Reference optical distances and grasp thresholds (mm), from UniVTAC
@@ -72,13 +75,23 @@ def add_actors(
         densities.append(density)
         props = MATERIALS[name]
         color = (*[v / 255 for v in props["srgb8"]], props["alpha"])
+        geometry = {}
+        if coupling is None and name in SOCKETS:
+            geometry = {"convexify": False, "watertighten": None}
+        elif coupling is None and name in BOTTLES:
+            geometry = {
+                "decompose_object_error_threshold": 0.0,
+                "coacd_options": gs.options.CoacdOptions(threshold=0.02),
+            }
+        elif coupling is not None:
+            geometry = {"convexify": False}
         actor = scene.add_entity(
             gs.morphs.Mesh(
                 file=str(asset),
                 pos=tuple(frame[:3, 3]),
                 quat=tuple(quat(frame)),
                 fixed=False,
-                convexify=False if coupling is not None else None,
+                **geometry,
                 decimate=False,
             ),
             material=gs.materials.Rigid(
@@ -398,7 +411,8 @@ class Environment:
             self.feedback.adjust_drive(phase, action[7] - self.qpos[7])
             if self.feedback.drive_n is not None:
                 self.command = np.r_[action[:7], self.qpos[7:]]
-                self.robot.set_dofs_position(action[:7], self.arm, zero_velocity=False)
+                # Let the arm drive carry the load continuously during a grasp.
+                # Teleporting the hand leaves a freely simulated object behind.
                 self.robot.control_dofs_position_velocity(
                     action[:7], velocity[:7], self.arm
                 )
