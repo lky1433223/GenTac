@@ -16,7 +16,7 @@ from .markers import bind_markers, bind_surface_markers
 from .presets import get_sensor
 from .progress import progress
 from .sap import SAP_ITERATIONS, SUBSTEPS
-from .sensor import make_gel_mesh
+from .sensor import ContactPatch, make_gel_mesh
 from .tactile_camera import CameraSpec
 
 _ROBOT_ASSET = "xml/franka_emika_panda/panda_no_tendon.xml"
@@ -320,7 +320,7 @@ def _configure_robot(robot, start):
     return arm, fingers
 
 
-def _setup_sensor(backend, entity, spec, link, pose, marks):
+def _setup_sensor(backend, entity, spec, link, pose, marks, patch=None):
     if backend == "fem":
         position, rotation = pose
         local = (_numpy(entity.get_state().pos).reshape(-1, 3) - position) @ rotation
@@ -341,7 +341,9 @@ def _setup_sensor(backend, entity, spec, link, pose, marks):
     else:
         from .mpm import _particles, bind_gel
 
-        tracker = bind_gel(entity, spec, link, position=pose[0], rotation=pose[1])
+        tracker = bind_gel(
+            entity, spec, link, position=pose[0], rotation=pose[1], patch=patch
+        )
         rest, faces = tracker.rest, tracker.faces
         tets = None
 
@@ -494,6 +496,7 @@ def _simulate(
     phases,
     object_size,
     object_mass,
+    patch,
 ):
     spec = preset.gel
     marks = preset.markers.positions(spec)
@@ -548,6 +551,8 @@ def _simulate(
                 poisson=spec.poisson,
                 density_kg_m3=spec.density,
                 surface_grid=spec.surface_grid,
+                refine_levels=patch.levels,
+                refine_scope="full_surface",
                 gel_friction=spec.friction,
                 rigid_coupling_friction=spec.friction,
             )
@@ -574,7 +579,7 @@ def _simulate(
             mesh_path = directory / "gel.obj"
             gels = []
             if backend == "fem":
-                make_gel_mesh(spec).export(mesh_path)
+                make_gel_mesh(spec, patch).export(mesh_path)
             else:
                 from .mpm import add_gel, install_contact_recorder
 
@@ -610,7 +615,7 @@ def _simulate(
             robot_mesh = _robot_mesh(robot)
             fingers = [robot.get_link(name) for name in _FINGERS]
             tracks = [
-                _setup_sensor(backend, gel, spec, link, pose, marks)
+                _setup_sensor(backend, gel, spec, link, pose, marks, patch=patch)
                 for gel, link, pose in zip(gels, fingers, poses, strict=True)
             ]
             if backend == "mpm":
@@ -882,6 +887,7 @@ def run(
     sensor: str = "gelsight_mini",
     steps: int = 410,
     surface_grid: int | None = None,
+    refine_levels: int | None = None,
     save_every: int = 10,
     lift_m: float = 0.045,
     compression_m: float | None = None,
@@ -918,6 +924,9 @@ def run(
         if surface_grid < 3:
             raise ValueError("Use at least three nodes per gel surface axis")
         preset = replace(preset, gel=replace(preset.gel, surface_grid=surface_grid))
+    if refine_levels is None:
+        refine_levels = preset.bench_refine_levels
+    patch = ContactPatch.full_surface(preset.gel, refine_levels)
     if backend not in ("fem", "mpm"):
         raise ValueError("Choose fem or mpm")
     if len(force_resolution) != 2 or any(
@@ -978,6 +987,7 @@ def run(
         phases,
         object_size,
         object_mass,
+        patch,
     )
     if not all(
         np.isfinite(value).all() for value in state.values() if value.dtype.kind != "U"

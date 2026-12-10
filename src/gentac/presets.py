@@ -32,7 +32,7 @@ class SensorSpec:
     markers: MarkerGrid
     camera: CameraSpec
     reference: str
-    bench_refine_levels: int = 0
+    bench_refine_levels: int = 2
     bench_particle_spacing_m: float | None = None
     bench_grid_spacing_m: float | None = None
     model_notes: str = ""
@@ -95,7 +95,6 @@ SENSORS = {
         MINI_MARKERS,
         CameraSpec.from_json(_OPTICS / "gelsight_mini.json", plate=MINI_HOUSING.plate),
         _SOURCE + "gelsight_mini/gsmini_cfg.py",
-        bench_refine_levels=2,
     ),
     "xense_photon": SensorSpec(
         "xense_photon",
@@ -113,7 +112,6 @@ SENSORS = {
             _OPTICS / "xense_photon.json", plate=_PHOTON_HOUSING.plate
         ),
         "https://www.xenserobotics.com/zh/product/367/detail/9",
-        bench_refine_levels=2,
         bench_particle_spacing_m=0.0004,
         bench_grid_spacing_m=0.00045,
         model_notes=(

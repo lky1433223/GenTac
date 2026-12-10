@@ -117,7 +117,9 @@ def resolve(
             "reference_mm": [0, 0, 0],
             "hydroelastic_modulus_pa": None,
         },
-        ("surface_grid",) if grasp else ("refine_levels", "particle_mm", "grid_mm"),
+        ("surface_grid", "refine_levels")
+        if grasp
+        else ("refine_levels", "particle_mm", "grid_mm"),
     )
     if section("recording", {"level": "full"})["level"] not in ("standard", "full"):
         raise ValueError("recording.level must be standard or full")
@@ -182,6 +184,7 @@ def simulate(task: str, config: dict, output: Path, *, overwrite: bool = False) 
                 size_mm=tuple(obj["size_mm"]),
                 mass_kg=obj["mass_kg"],
                 surface_grid=sim.get("surface_grid"),
+                refine_levels=sim.get("refine_levels"),
             )
         else:
             from .indentation import run

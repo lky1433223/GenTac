@@ -207,6 +207,12 @@ class ContactPatch:
         ):
             raise ValueError("Invalid contact patch bounds or subdivision count")
 
+    @classmethod
+    def full_surface(cls, spec: GelSpec, levels: int) -> "ContactPatch":
+        """Cover the entire nominal rest footprint at the requested refinement level."""
+        width, length, _ = spec.size_m
+        return cls((-width / 2, -length / 2), (width / 2, length / 2), levels)
+
     def refine(self, mesh: trimesh.Trimesh) -> trimesh.Trimesh:
         """Bisect shared edges, including transition faces and adjacent walls."""
         for _ in range(self.levels):

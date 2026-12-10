@@ -227,7 +227,8 @@ class Environment:
             scene, self.task, self.actor_coupling_friction
         )
         mesh_path = folder / "gel.obj"
-        grasp.make_gel_mesh(spec).export(mesh_path)
+        patch = grasp.ContactPatch.full_surface(spec, self.preset.bench_refine_levels)
+        grasp.make_gel_mesh(spec, patch).export(mesh_path)
         self.gels = [
             grasp._add_fem(
                 scene,
@@ -696,6 +697,8 @@ class Environment:
                     "finger_feedback": "Previous tick SAP contact wrench",
                     "hydroelastic_modulus_pa": grasp._GRASP_HYDROELASTIC_MODULUS_PA,
                     "surface_grid": self.preset.gel.surface_grid,
+                    "refine_levels": self.preset.bench_refine_levels,
+                    "refine_scope": "full_surface",
                     "gel_friction": self.preset.gel.friction,
                     "rigid_coupling_friction": self.actor_coupling_friction,
                 }
