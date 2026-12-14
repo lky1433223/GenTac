@@ -9,6 +9,7 @@ from gentac.recording import destination
 if __name__ == "__main__":
     cli = parser(__doc__)
     cli.add_argument("--texture", type=Path, help="Use your own sRGB image")
+    cli.add_argument("--optics", type=Path, help="Override white-light optics")
     args = cli.parse_args()
     run = Run(args.dry_run)
     out = destination("slide")
@@ -27,7 +28,8 @@ if __name__ == "__main__":
         out,
     )
     texture = ["--texture", args.texture] if args.texture else []
-    run("scripts/render_tactile.py", out, "--renderer", "raster", *texture)
+    optics = ["--optics", args.optics] if args.optics else []
+    run("scripts/render_tactile.py", out, "--renderer", "raster", *texture, *optics)
     run(
         "scripts/render_physics.py",
         out,

@@ -228,6 +228,17 @@ GelSight Mini 与 GF225 均以 UniVTAC 内置 TacEx 的名义尺寸、标记行�
 
 建议使用正方形、无光照烘焙的 sRGB PNG，亦可用 JPEG、BMP 等 Pillow 可读图像。透明区合成到白底，彩色纹理保留颜色。整图铺满静止接触面一次，左上对应最小 X、最小 Y，非方图会拉伸。UV 绑定材料坐标，随形变移动。默认 `texture_srgb: true` 将颜色转为线性反射率再计算照明，线性输入可设为 false。`draw_markers: false` 关闭额外印点，位移面板的跟踪点仅为物理读数。存档记录贴图路径和 SHA-256。
 
+#### 彩色散斑贴图
+
+按 [NeoteAI OpenNeoData OXT](https://huggingface.co/datasets/NeoteAIEmbodied/OpenNeoData_OXT)（CC BY-NC-SA 4.0）中 `arx5_single__task_0003_clip_chips` 第 0 帧左指图像估计外观。取 x=[100,340)、y=[80,280) 的 RGB 均值，减去 σ=16 px 的高斯低频分量后估算通道协方差。实拍水平自相关在约 7 px 处降至 0.5。生成器在两种尺度上独立均匀抽取点位，允许重叠，用高斯核扩散随机颜色。默认主尺度 σ=7 贴图像素，辅尺度为其 0.35 倍，权重 0.32。这些是外观近似，无法确定真实粒径、深度、配方或排布工艺。贴图只影响光学，不改变力学或跟踪点。
+
+```bash
+python scripts/generate_speckle.py --out output/spots/texture.png --seed 42 --size 800 --sigma-px 7 --contrast 1
+python examples/08_custom_texture.py --texture output/spots/texture.png --optics configs/optics/speckle.json
+```
+
+预览配置把曝光从 3 调至 17，以接近参考图中央亮度，每边光源采用 6 × 2 采样。固定尺寸时增大 `--sigma-px` 会让斑点更大、更稀疏。种子、尺寸、尺度与对比度写入 PNG 元数据。已有白光台架存档可直接运行 `python scripts/render_tactile.py output/slide01 --texture output/spots/texture.png --name speckle`，将路径换成实际存档。
+
 ### UniVTAC 形状对照
 
 形状名参考 [UniVTAC 的 14 个接触类别](https://github.com/univtac/UniVTAC/blob/0dafa10262e22f486f160a55d6f11aeab12d8e7b/encoder/dataloader.py#L116)。本地未提供对应的 `Bar_*.usd`，下列几何由 GenTac 参数化重建，尺寸与朝向均为实验假设。实验使用固定台架的 Z 向压入和 X 向滑动，未复现 UniVTAC 的夹持旋转轨迹。
