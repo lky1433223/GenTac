@@ -136,9 +136,13 @@ def main() -> None:
 
     results = []
     with ThreadPoolExecutor(max_workers=min(args.jobs, len(args.tasks))) as pool:
+        for task in args.tasks:
+            print(f"Queued {task}", flush=True)
         futures = {
             pool.submit(_run_task, root, task, options): task for task in args.tasks
         }
+        for task in args.tasks:
+            print(f"Started {task} · log {root / f'{task}.log'}", flush=True)
         for future in as_completed(futures):
             results.append(future.result())
             result = results[-1]
