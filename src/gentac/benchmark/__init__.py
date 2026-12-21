@@ -126,11 +126,10 @@ def run_expert(
 
 
 def _attempt(env: Environment, seed: int) -> dict:
-    expert = Expert(env, seed)
     entry = {"seed": seed, "success": False}
     try:
-        expert.prepare()
-        entry["success"] = expert.run()
+        env.task.reset()
+        entry["success"] = env.task.play_once()
     except PlanningError as error:
         entry["error"] = str(error)
         print(error, flush=True)

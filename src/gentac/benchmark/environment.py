@@ -1,6 +1,6 @@
 """Shared Genesis task environment with rigid or FEM finger feedback."""
 
-from dataclasses import replace
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Self
@@ -16,6 +16,7 @@ from ..contact import contact_readings
 from ..presets import get_sensor
 from ..recording import package, staged, write_json
 from ..tactile_camera import prepare_tactile
+from ._base_task import BaseTask
 from .assets import (
     ASSETS,
     MANIFEST,
@@ -28,7 +29,6 @@ from .assets import (
 from .feedback import DepthFeedback, ForceFeedback
 from .planning import Planner, pose, quat
 from .preview import Preview
-from .tasks import Task
 
 HOME = np.array([0.0, 0.0, 0.0, -2.46, 0.0, 2.5, 0.741, 0.02, 0.02])
 # A single hull fills these bores and tapers the cylindrical bottle necks.
@@ -54,24 +54,19 @@ def transform(link) -> np.ndarray:
 
 
 def add_actors(
-    scene: gs.Scene, task: Task, coupling_friction: float | None
+    scene: gs.Scene, task: BaseTask, coupling_friction: float | None
 ) -> tuple[list, list, list]:
     """Build the same task assets for rigid and FEM scenes."""
     actors = []
     meshes = []
     densities = []
-    for name, frame in task.actors.items():
+    for actor in task.active_actors:
+        name, frame, density = (
+            actor.asset,
+            actor.initial.to_transformation_matrix(),
+            actor.density,
+        )
         asset = ASSETS / (name + ".obj")
-        density = 10 if name in ("TestTube", "Key") else 1000
-        if name in {
-            "KeySlot",
-            "Wall",
-            "TestTubeSlot",
-            "TestTubeHoleSlot",
-            "TestTubeBase",
-            "HDMISlot",
-        }:
-            density = 100000
         densities.append(density)
         props = MATERIALS[name]
         color = (*[v / 255 for v in props["srgb8"]], props["alpha"])
@@ -118,7 +113,7 @@ class Environment:
 
     def __init__(
         self,
-        task: Task,
+        task: BaseTask,
         sensor: str,
         planner: str,
         save_every: int,
@@ -130,7 +125,8 @@ class Environment:
     ) -> None:
         if save_every < 1:
             raise ValueError("Use a positive sample interval")
-        self.task = replace(task)
+        self._initial_task = deepcopy(task)
+        self.task = deepcopy(task)
         self.sensor = sensor
         self.viewer = viewer
         self.video = video
@@ -140,6 +136,13 @@ class Environment:
         self.paused = False
         self.slot_initial = None
         self.preset = None
+        self.depth_profile = DEPTH_PROFILES.get(sensor, DEPTH_PROFILES["gelsight_mini"])
+        alias = {"gelsight_mini": "gsmini", "xense_photon": "xensews"}.get(
+            sensor, sensor
+        )
+        self.grasp_depth = (task.cfg.adaptive_grasp_depth_threshold or {}).get(
+            alias, self.depth_profile[1]
+        )
         if sensor != "rigid":
             self.preset = get_sensor(sensor)
             # Task coefficients describe the object side, independently of the gel.
@@ -148,16 +151,6 @@ class Environment:
                 if self.task.friction is not None
                 else self.preset.gel.friction
             )
-            self.depth_profile = DEPTH_PROFILES.get(
-                sensor, DEPTH_PROFILES["gelsight_mini"]
-            )
-            self.grasp_depth = self.depth_profile[1]
-            if task.name in ("lift_can", "lift_bottle"):
-                self.grasp_depth = {"gelsight_mini": 27.8, "xense_photon": 25.1}.get(
-                    sensor, self.grasp_depth
-                )
-                if sensor == "gf225" and task.name == "lift_can":
-                    self.grasp_depth = 25.6
             self.offset = grasp._bond_offset(self.preset.housing)
         self.planner_name = planner
         self.save_every = save_every
@@ -288,12 +281,11 @@ class Environment:
         build_scene(scene, capture_camera=self.cameras or self.video or self.viewer)
         self.command = HOME.copy()
         self.arm, self.digits = grasp._configure_robot(self.robot, self.command)
-        hand_to_tcp, pad_length = self._grasp_frame()
+        hand_to_tcp = self._grasp_frame()
         self.contact_mesh = trimesh.load_mesh(
             ASSETS / (next(iter(self.task.actors)) + ".obj")
         )
-        self.task.fit_grasp(self.contact_mesh.bounds[1, 2], pad_length)
-        self._initial_task = replace(self.task)
+
         self.grasp_world = self.task.grasp
         self.planner = Planner(
             self.robot,
@@ -304,7 +296,9 @@ class Environment:
         self.robot.control_dofs_position(self.command)
         if self.preset is not None:
             self._bind_pads()
+        self.task.bind(self)
         if self.preview:
+            self.preview.task = self.task
             self.preview.capture(0, "start")
         if self.viewer:
             from genesis.vis.keybindings import Key, Keybind
@@ -320,11 +314,10 @@ class Environment:
                 flush=True,
             )
 
-    def _grasp_frame(self) -> tuple[np.ndarray, float]:
+    def _grasp_frame(self) -> np.ndarray:
         """Locate the midpoint of the two unloaded contact faces at symmetric opening."""
         world_to_hand = np.linalg.inv(transform(self.robot.get_link("hand")))
         centers = []
-        lengths = []
         for name in grasp._FINGERS:
             finger = self.robot.get_link(name)
             if self.preset is None:
@@ -343,16 +336,14 @@ class Environment:
                 center = (lo + hi) / 2
                 center[1] = lo[1]
                 point = frame[:3, 3] + frame[:3, :3] @ center
-                lengths.append(hi[2] - lo[2])
             else:
                 gel = self.preset.gel
                 origin, rotation = grasp._sensor_pose(finger, self.offset)
                 point = origin + rotation[:, 2] * gel.height_at(0.0)
-                lengths.append(gel.size_m[1])
             centers.append(point)
         # Keep the hand axes and a fixed tool frame during force control.
         center = world_to_hand @ np.r_[np.mean(centers, axis=0), 1.0]
-        return pose(center[:3].round(9)), round(float(min(lengths)), 9)
+        return pose(center[:3].round(9))
 
     def _add_cameras(self):
         scene = self.scene
@@ -406,7 +397,7 @@ class Environment:
         self.scene.reset()
         if isinstance(self.feedback, ForceFeedback):
             self.feedback.drive_n = None
-        self.task = replace(self._initial_task)
+        self.task = deepcopy(self._initial_task)
         self.history.clear()
         self.actions.clear()
         self.frames = [[], []]
@@ -421,7 +412,9 @@ class Environment:
         self.contacts = [(np.empty((0, 3)), np.empty((0, 3))) for _ in range(2)]
         if self.preset is not None:
             self._bind_pads()
+        self.task.bind(self)
         if self.preview:
+            self.preview.task = self.task
             self.preview.frames.clear()
             self.preview.capture(0, "start")
 
@@ -529,16 +522,8 @@ class Environment:
         """Return task success and early failure at the current physics tick."""
         if self.initial_z is None:
             raise RuntimeError("Prepare the task before evaluation")
-        return self.task.evaluate(
-            self.obj,
-            self.tcp,
-            transform(self.actors[-1]),
-            self.initial_z,
-            hand_z=float(transform(self.planner.hand)[2, 3]),
-            min_depth_mm=self.feedback.min_depth_mm(),
-            action_count=action_count,
-            slot_initial=self.slot_initial,
-        )
+        self.task.take_action_cnt = action_count
+        return bool(self.task.check_success()), bool(self.task.check_early_stop())
 
     def capture(self, phase: str) -> None:
         """Record synchronized post-step state and the command applied to it."""
@@ -722,19 +707,16 @@ class Environment:
             "plate_material": "Cherry",
             "object_size_m": contact_mesh.extents.tolist(),
             "mechanics": mechanics,
-            "target_world": self.task.target.tolist(),
+            "target_world": self.task.record_target.tolist(),
             "final_object_in_target": (
-                np.linalg.inv(self.task.target) @ self.obj
+                np.linalg.inv(self.task.record_target) @ self.obj
             ).tolist(),
             "final_in_hand_z_m": float((np.linalg.inv(self.tcp) @ self.obj)[2, 3]),
             "approach_world": self.task.approach.tolist()
             if self.task.approach is not None
             else None,
-            "turn_rad": self.task.turn,
-            "expert_parameters": {
-                k: getattr(self.task, k)
-                for k in ("lift_m", "tilt_rad", "over_rotate", "grip_m")
-            },
+            "turn_rad": -getattr(self.task, "key_rotation", 0.0),
+            "expert_parameters": self.task.metadata,
             "slot_initial": self.slot_initial.tolist()
             if self.slot_initial is not None
             else None,

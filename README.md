@@ -384,7 +384,9 @@ python scripts/run_expert.py grasp_classify --seed 1
 
 视触觉模式沿用传感器预设的凝胶基础网格与摩擦。UniVTAC 任务指定的摩擦系数应用于刚体工件侧。双指记录在 `run.json` 的 `mechanics` 分别写入 `surface_grid`、`gel_friction` 和 `rigid_coupling_friction`。
 
-抓点根据工件碰撞网格和有效指垫长度调整，属于 GenTac 的跨夹具适配。翻罐与翻瓶对准横放工件的轴线。分拣和两项试管任务将最高抓点放在工件顶端以下半个指垫长度处，分别保留向下 0–10 mm 和 0–5 mm 的随机偏移。HDMI 和钥匙的抓点高度下限为工件顶端减半个指垫长度，低于此下限的采样会被截断。入架继续使用原版瓶颈抓点。这里的有效长度为裸指接触盒或凝胶沿手指纵向的长度。
+任务代码按 [UniVTAC 0dafa10](https://github.com/univtac/UniVTAC/tree/0dafa10262e22f486f160a55d6f11aeab12d8e7b/envs) 迁移，许可证见 [Apache 2.0](assets/univtac/LICENSE)。[BaseTask](src/gentac/benchmark/_base_task.py) 负责准备、示范、夹爪旋转、重力扶正和试探推进。[tasks.py](src/gentac/benchmark/tasks.py) 根据任务名加载同名模块。各模块的 `Task(BaseTask)` 自己声明物体、采样初始位姿、执行 `pre_move()` 和 `_play_once()`，并定义判据。抓点沿用原任务的局部偏移和扰动，不再按指垫长度二次修正。
+
+Genesis 建场前先调用 `create_actors()` 和 `_reset_actors()`，仅实例化当前选中的工件和场景内夹具。建场后将声明的物体绑定到 Genesis 实体。机械臂和夹爪接口见 [robot/robot.py](src/gentac/benchmark/robot/robot.py)，触觉接口见 [sensors/tactile.py](src/gentac/benchmark/sensors/tactile.py)。采集文件的 `expert_parameters` 保存各任务自行写入的 `metadata`，字段因任务而异。
 
 `--sensor rigid` 直接加载原装 Panda，使用刚体碰撞，不创建外壳、凝胶或触觉相机。试管底座、两种试管插座、HDMI 座和钥匙槽加载原始非凸碰撞网格，关闭凸化和封孔处理。两种瓶子强制启用 CoACD 凸分解（阈值 0.02），以保留瓶颈。Genesis 规划只将起点副本中的手指值裁到关节限位，各段终点继承该开度，实际开度和力控不受裁剪。刚体短距离直连逐点检查碰撞，允许手指与目标物接触，遇到其他碰撞时回退到启用碰撞检查的 `plan_path`。大范围运动仍用 `plan_path`（`ignore_collision=True`）。若手指正接触工件，额外检查起终点之间的关节直连。逐点检查通过时，用相同时长的直连消除绕行，否则保留规划路径。检查使用当前工件位姿，未预测工件随手运动时的扫掠体积。执行时保留物理碰撞。每指挂一个 Genesis `ContactForce`，只读取工件施加的力，取沿手指张开方向的分量。自适应闭合时先按位置接近，任一手指检测到工件载荷后，两个手指分别通过 `control_dofs_force` 持续向内驱动，默认每指 3 N，刚体翻瓶（`lift_bottle`）每指 5 N。5 N 是为在四段翻转期间保持瓶颈接触而选的预览参数。实际载荷可能与驱动力不同。重力扶正根据角度变化和两指中的较大载荷调节驱动力，转得慢且载荷高于 1.5 N 时减力，转得快且载荷低于 2.5 N 时加力。每次调整 0.2 N（按 2000 N/m × 0.1 mm 估算），范围为 0–3 N。重新夹紧时恢复该任务的夹持力，张开时切回位置控制。力阈值为刚体模式参数，未与原版触觉深度标定。分拣仍使用专家已知的物体类别和指定开度。
 
@@ -407,17 +409,16 @@ python scripts/render_tactile.py output/classify01/episode-1 --renderer raster
 - `--episodes` 指目标成功条数，`--max-attempts` 限制连续尝试的种子数，默认取 10 和目标条数中的较大值。耗尽尝试后保留结果并以非零状态退出。`--keep-failed` 保存已进入示范阶段的失败轨迹。批次清单记录成功与失败的种子及规划错误。
 - 每条轨迹采用 GenTac v2 存档，`physics/state.npz` 保存 `step`、`time_s`、`phase`、`robot_qpos`、`action_qpos`、`tcp_world`、`actor_world` 等。动作是采样时刻刚执行的 7 个关节目标（rad）和单指位置（m）。每个物理步 2 ms，默认每 8 步采样并保留首尾帧和动作边界。`control_qpos[i]` 保存第 i 步到第 i+1 步的位置目标，单独使用它无法还原专家的速度目标和直接写入关节状态的时机，逐步保存观测用 `--save-every 1`。加 `--cameras` 录制 480 × 270 的外部及腕部相机 RGB 和深度（m），同时保存相机内参和逐帧外参（世界到 OpenCV 相机系），需要可用的 Genesis 图形上下文。刚体模式直接在 `physics/state.npz` 保存左右指张开方向载荷 `grip_loads_n`（N）、采样时的力控状态 `grip_force_mode` 和单指向内驱动力 `grip_drive_n`（N）。力控期间位置命令中的手指值仅记录下发命令时的开度，不生成凝胶或触觉图像。视触觉模式的双指读数在 `physics/left`、`physics/right`，内相机图像由 `render_tactile.py` 按需计算。
 
-在 Python 中可通过 `gentac.benchmark` 接管同一环境。每个 `Environment` 上下文负责一个种子，`prepare()` 返回后可运行专家或自行调用 `step(action)`。每次 `step` 执行一次物理步，`evaluate(action_count=n)` 返回成功和提前失败两个布尔值，n 为已经执行的策略动作数。策略动作预算按原版策略调用次数计，和物理步数分开。
+在 Python 中可通过 `gentac.benchmark` 接管同一环境。每个 `Environment` 上下文负责一个种子，`env.task.reset()` 返回后可运行专家或自行调用 `env.step(action)`。每次 `step` 执行一次物理步，`evaluate(action_count=n)` 返回成功和提前失败两个布尔值，n 为已经执行的策略动作数。旧的 `Expert.prepare()` 和 `Expert.run()` 保留为兼容入口。
 
 ```python
 import genesis as gs
-from gentac.benchmark import Environment, Expert, sample
+from gentac.benchmark import Environment, sample
 
 gs.init(backend=gs.cpu, precision="64", logging_level="warning")
 with Environment(sample("grasp_classify", 1), "gelsight_mini", "genesis", 8) as env:
-    expert = Expert(env, 1)
-    expert.prepare()
+    env.task.reset()
     observation = env.observe()
     print(observation["left"]["tactile_rgb"].shape)
-    print(expert.run())
+    print(env.task.play_once())
 ```

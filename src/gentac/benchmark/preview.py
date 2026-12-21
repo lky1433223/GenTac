@@ -8,13 +8,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 from ..bench import STEP_S
 from ..media import encode
-from .tasks import Task
+from ._base_task import BaseTask
 
 
 class Preview:
     """Film preparation and demonstration on one continuous clock."""
 
-    def __init__(self, scene: gs.Scene, task: Task, sensor: str) -> None:
+    def __init__(self, scene: gs.Scene, task: BaseTask, sensor: str) -> None:
         self.task = task
         self.sensor = sensor
         self.frames = []
