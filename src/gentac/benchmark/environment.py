@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Self
+from xml.etree import ElementTree
 
 import genesis as gs
 import numpy as np
@@ -43,6 +44,55 @@ DEPTH_PROFILES = {
     "gf225": (29.0, 26.8, 26.5, 27.0),
     "xense_photon": (24.5, 24.8, 24.5, 25.0),
 }
+# Hand-to-gripper-center Z offsets (m), from UniVTAC envs/robot/robot_cfg.py.
+GRIPPER_OFFSETS = {
+    "gelsight_mini": 0.131,
+    "gf225": 0.131,
+    "xense_photon": 0.125,
+    "rigid": 0.131,
+}
+_HAND_TO_FINGER_Z = 0.0584
+# Rigid preview pad matches GelSight Mini's contact face (width, length, thickness).
+_RIGID_PAD_SIZE_M = (0.02525, 0.02075, 0.006)
+
+
+def _benchmark_finger_offset(gripper_offset: float, gel, housing) -> np.ndarray:
+    """Place the gel front at UniVTAC's gripper_offset and inner face at y=0."""
+    return np.array(
+        [
+            0.0,
+            housing.plate_depth_m + gel.height_at(0.0),
+            gripper_offset - _HAND_TO_FINGER_Z - gel.size_m[1] / 2,
+        ],
+        dtype=float,
+    )
+
+
+def _rigid_robot_asset(directory: Path, gripper_offset: float) -> Path:
+    """Mount UniVTAC-aligned rigid finger pads on the Panda MJCF."""
+    asset = Path(gs.__file__).parent / "assets" / grasp._ROBOT_ASSET
+    model = ElementTree.parse(asset)
+    model.getroot().find("compiler").set("meshdir", str(asset.parent / "assets"))
+    width, length, thickness = _RIGID_PAD_SIZE_M
+    center_z = gripper_offset - _HAND_TO_FINGER_Z - length / 2
+    for name in grasp._FINGERS:
+        finger = model.getroot().find(f".//body[@name='{name}']")
+        for geom in list(finger.findall("geom")):
+            cls = geom.attrib.get("class", "")
+            if cls == "collision" or cls.startswith("fingertip_pad_collision_"):
+                finger.remove(geom)
+        ElementTree.SubElement(
+            finger,
+            "geom",
+            name=f"{name}_pad",
+            type="box",
+            size=f"{width / 2} {thickness / 2} {length / 2}",
+            pos=f"0 {thickness / 2} {center_z}",
+            rgba="0.24 0.29 0.38 1",
+        )
+    path = directory / "franka_rigid.xml"
+    model.write(path, encoding="unicode")
+    return path
 
 
 def transform(link) -> np.ndarray:
@@ -136,6 +186,7 @@ class Environment:
         self.paused = False
         self.slot_initial = None
         self.preset = None
+        self.gripper_offset = GRIPPER_OFFSETS.get(sensor, 0.131)
         self.depth_profile = DEPTH_PROFILES.get(sensor, DEPTH_PROFILES["gelsight_mini"])
         alias = {"gelsight_mini": "gsmini", "xense_photon": "xensews"}.get(
             sensor, sensor
@@ -151,7 +202,10 @@ class Environment:
                 if self.task.friction is not None
                 else self.preset.gel.friction
             )
-            self.offset = grasp._bond_offset(self.preset.housing)
+            self.finger_offset = _benchmark_finger_offset(
+                self.gripper_offset, self.preset.gel, self.preset.housing
+            )
+            self.offset = grasp._bond_offset(self.preset.housing, self.finger_offset)
         self.planner_name = planner
         self.save_every = save_every
         self.cameras = cameras
@@ -187,7 +241,9 @@ class Environment:
 
     def _build_fem(self, folder, viewer_options):
         spec = self.preset.gel
-        path, self.thickness = grasp._robot_asset(folder, spec, self.preset.housing)
+        path, self.thickness = grasp._robot_asset(
+            folder, spec, self.preset.housing, self.finger_offset
+        )
         start_scene = gs.Scene(show_viewer=False, renderer=None)
         try:
             arm = grasp._add_robot(start_scene, path)
@@ -237,8 +293,9 @@ class Environment:
         self.feedback = DepthFeedback(self)
         return poses
 
-    def _build_rigid(self, viewer_options):
+    def _build_rigid(self, folder, viewer_options):
         self.substeps = 2
+        path = _rigid_robot_asset(folder, self.gripper_offset)
         self.scene = gs.Scene(
             show_viewer=self.viewer,
             viewer_options=viewer_options,
@@ -247,7 +304,7 @@ class Environment:
         )
         add_support(self.scene)
         self.robot = self.scene.add_entity(
-            gs.morphs.MJCF(file=grasp._ROBOT_ASSET, collision=True),
+            gs.morphs.MJCF(file=str(path), collision=True),
             material=gs.materials.Rigid(gravity_compensation=1.0),
             name="franka",
         )
@@ -270,7 +327,7 @@ class Environment:
                 camera_fov=35,
             )
         if self.preset is None:
-            self._build_rigid(viewer_options)
+            self._build_rigid(folder, viewer_options)
         else:
             self.pad_poses = self._build_fem(folder, viewer_options)
         scene = self.scene
@@ -315,14 +372,12 @@ class Environment:
             )
 
     def _grasp_frame(self) -> np.ndarray:
-        """Locate the midpoint of the two unloaded contact faces at symmetric opening."""
+        """Locate the midpoint of the two unloaded contact-face fronts at symmetric opening."""
         world_to_hand = np.linalg.inv(transform(self.robot.get_link("hand")))
         centers = []
         for name in grasp._FINGERS:
             finger = self.robot.get_link(name)
             if self.preset is None:
-                # The Panda MJCF models the pad with boxes and the finger body
-                # with a mesh. Measure only the pad in the finger frame.
                 vertices = np.concatenate(
                     [
                         grasp._numpy(g.get_verts())
@@ -335,11 +390,16 @@ class Environment:
                 lo, hi = local.min(axis=0), local.max(axis=0)
                 center = (lo + hi) / 2
                 center[1] = lo[1]
+                center[2] = hi[2]
                 point = frame[:3, 3] + frame[:3, :3] @ center
             else:
                 gel = self.preset.gel
                 origin, rotation = grasp._sensor_pose(finger, self.offset)
-                point = origin + rotation[:, 2] * gel.height_at(0.0)
+                point = (
+                    origin
+                    + rotation[:, 2] * gel.height_at(0.0)
+                    + rotation[:, 1] * (gel.size_m[1] / 2)
+                )
             centers.append(point)
         # Keep the hand axes and a fixed tool frame during force control.
         center = world_to_hand @ np.r_[np.mean(centers, axis=0), 1.0]

@@ -51,8 +51,10 @@ def _pose(link):
     return _numpy(link.get_pos()), gs.utils.geom.quat_to_R(_numpy(link.get_quat()))
 
 
-def _bond_offset(housing):
-    return _FINGER_OFFSET + _FINGER_ROTATION[:, 2] * housing.plate_depth_m
+def _bond_offset(housing, finger_offset=_FINGER_OFFSET):
+    return np.asarray(finger_offset, dtype=float) + (
+        _FINGER_ROTATION[:, 2] * housing.plate_depth_m
+    )
 
 
 def _sensor_pose(link, offset):
@@ -82,16 +84,17 @@ def _weld_plate_inertia(finger, center, size, density):
     )
 
 
-def _robot_asset(directory, gel, housing):
+def _robot_asset(directory, gel, housing, finger_offset=_FINGER_OFFSET):
     asset = Path(gs.__file__).parent / "assets" / _ROBOT_ASSET
     model = ElementTree.parse(asset)
     model.getroot().find("compiler").set("meshdir", str(asset.parent / "assets"))
+    base_offset = np.asarray(finger_offset, dtype=float)
     width, length, _ = housing.size_m(gel)
     thickness = min(housing.thickness_m, 0.006)
     for name in _FINGERS:
         finger = model.getroot().find(f".//body[@name='{name}']")
         # The compact carrier is fixed in the authored finger link frame.
-        center = _FINGER_OFFSET.copy()
+        center = base_offset.copy()
         center[1] += thickness / 2
         center[2] += housing.center_y_m
         ElementTree.SubElement(
@@ -109,7 +112,7 @@ def _robot_asset(directory, gel, housing):
         if housing.plate:
             # Welded geometries share the existing finger's rigid body and pose.
             x, y, t = housing.plate.size_m(gel)
-            plate_center = _FINGER_OFFSET + _FINGER_ROTATION[:, 2] * (t / 2)
+            plate_center = base_offset + _FINGER_ROTATION[:, 2] * (t / 2)
             _weld_plate_inertia(
                 finger, plate_center, (x, t, y), housing.plate.density_kg_m3
             )
