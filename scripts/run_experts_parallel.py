@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,6 +25,8 @@ def _run_task(root: Path, task: str, options: dict[str, object]) -> dict:
         str(options["sensor"]),
         "--planner",
         str(options["planner"]),
+        "--contact",
+        str(options["contact"]),
         "--device",
         str(options["device"]),
         "--seed",
@@ -87,7 +88,12 @@ def main() -> None:
     parser.add_argument("--jobs", type=int, default=2, help="Maximum parallel tasks.")
     parser.add_argument("--sensor", choices=("rigid", *SENSORS), default="rigid")
     parser.add_argument("--planner", choices=("genesis", "curobo"), default="genesis")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--contact", choices=("default", "ipc"), default="default")
+    parser.add_argument(
+        "--device",
+        choices=("cpu", "cuda"),
+        help="Defaults to CUDA for IPC, CPU otherwise.",
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--episodes", type=int, default=1)
     parser.add_argument("--max-attempts", type=int)
@@ -100,17 +106,26 @@ def main() -> None:
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.device is None:
+        args.device = "cuda" if args.contact == "ipc" else "cpu"
+    if args.contact == "ipc":
+        from gentac.benchmark.ipc import require_ipc
+
+        try:
+            require_ipc(args.device)
+        except (RuntimeError, ValueError) as error:
+            parser.error(str(error))
 
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.episodes < 1 or args.seed < 0 or args.save_every < 1:
         parser.error("seed must be nonnegative, and episodes/save-every positive")
     if args.video and (args.episodes != 1 or args.max_attempts is not None):
-        parser.error("--episodes and --max-attempts are recording options, not video options")
+        parser.error(
+            "--episodes and --max-attempts are recording options, not video options"
+        )
     max_attempts = (
-        args.max_attempts
-        if args.max_attempts is not None
-        else max(10, args.episodes)
+        args.max_attempts if args.max_attempts is not None else max(10, args.episodes)
     )
     if max_attempts < args.episodes:
         parser.error("--max-attempts must be at least --episodes")
@@ -123,6 +138,7 @@ def main() -> None:
     options = {
         "sensor": args.sensor,
         "planner": args.planner,
+        "contact": args.contact,
         "device": args.device,
         "seed": args.seed,
         "episodes": args.episodes,
@@ -162,7 +178,7 @@ def main() -> None:
     lines = [
         "# Parallel UniVTAC expert runs",
         "",
-        f"Sensor: {args.sensor} · planner: {args.planner} · device: {args.device}",
+        f"Sensor: {args.sensor} · planner: {args.planner} · device: {args.device} · contact: {args.contact}",
         f"Seed starts at {args.seed} · requested successes per task: {args.episodes}",
         "",
         "| Task | Successful | Exit | Output | Log |",

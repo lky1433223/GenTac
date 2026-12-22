@@ -363,6 +363,17 @@ Mini 标定包 24 帧、假设球半径 2.35 mm、0.0295 mm/px 的检查结果�
 
 八个任务统一使用 `scripts/run_expert.py`。默认 `--sensor rigid` 使用 Genesis 原生双指接触力。指定项目传感器预设时使用 FEM + SAP。两种配置共用任务采样、环境、专家、评分和记录流程。接触几何、反馈和规划碰撞设置会影响实际轨迹。
 
+加 `--contact ipc` 可在任一任务中启用 Incremental Potential Contact。刚体模式将双指指垫、工件、夹具和桌面接触交给 IPC。视触觉模式由 IPC 推进双指 FEM，凝胶底面通过随指端更新的软位置约束粘接。IPC 默认使用 CUDA，需要 NVIDIA GPU 和支持接触梯度导出的 PyUIPC。
+
+```bash
+uv pip install --python .venv/bin/python pyuipc==1.0.1
+python scripts/run_expert.py lift_can --contact ipc --sensor rigid --viewer
+python scripts/run_expert.py lift_can --contact ipc --sensor gelsight_mini --viewer
+python scripts/run_experts_parallel.py --contact ipc --sensor rigid --jobs 2 --video
+```
+
+Python 入口 `run_expert()`、`collect()` 和 `Environment` 可传 `contact="ipc"`。直接构建 `Environment` 时先用 CUDA 初始化 Genesis。运行和采集元数据分别用 `genesis-rigid-ipc`、`genesis-fem-ipc` 标识后端。IPC 读数来自最后一个物理子步的顶点接触梯度，刚体夹持反馈只计入操作目标施加到指垫上的载荷。IPC 模式的 Genesis 规划检查仍读取原生碰撞对，交由 IPC 的工件和夹具接触在执行时求解。
+
 `--viewer` 在 Genesis 窗口循环运行同一种子，按空格暂停或继续，关闭窗口退出。单独使用时不写文件。
 
 ```bash

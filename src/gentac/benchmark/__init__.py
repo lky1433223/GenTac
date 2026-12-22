@@ -9,6 +9,7 @@ from ..bench import STEP_S
 from ..recording import staged, write_json
 from .environment import Environment
 from .expert import Expert
+from .ipc import benchmark_backend, require_ipc
 from .planning import PlanningError
 from .tasks import TASKS, sample
 
@@ -30,7 +31,8 @@ def run_expert(
     cameras: bool = False,
     keep_failed: bool = False,
     overwrite: bool = False,
-    device: str = "cpu",
+    device: str | None = None,
+    contact: str = "default",
 ) -> dict:
     """Run one preview or collect demonstrations through the same environment."""
     video = not viewer and not record
@@ -42,8 +44,13 @@ def run_expert(
         raise ValueError(
             "Require 0 < episodes <= max_attempts, a positive stride and a nonnegative seed"
         )
+    backend = benchmark_backend(sensor, contact)
+    if device is None:
+        device = "cuda" if contact == "ipc" else "cpu"
     if task not in TASKS or device not in ("cpu", "cuda"):
         raise ValueError("Unknown benchmark task or device")
+    if contact == "ipc":
+        require_ipc(device)
     if planner not in ("genesis", "curobo"):
         raise ValueError("Choose genesis or curobo")
     if planner == "curobo":
@@ -67,7 +74,7 @@ def run_expert(
         "task": task,
         "sensor": sensor,
         "planner": planner,
-        "backend": "genesis-rigid" if sensor == "rigid" else "genesis-fem-sap",
+        "backend": backend,
         "device": device,
         "requested": episodes,
         "successful": 0,
@@ -90,6 +97,7 @@ def run_expert(
                     viewer=viewer,
                     video=video,
                     record=record,
+                    contact=contact,
                 ) as env:
                     entry = _attempt(env, index)
                     if viewer and not record:

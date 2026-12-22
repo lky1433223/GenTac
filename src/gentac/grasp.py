@@ -323,16 +323,21 @@ def _configure_robot(robot, start):
     return arm, fingers
 
 
-def _setup_sensor(backend, entity, spec, link, pose, marks, patch=None):
+def _setup_sensor(
+    backend, entity, spec, link, pose, marks, patch=None, *, bind_vertices=True
+):
     if backend == "fem":
         position, rotation = pose
         local = (_numpy(entity.get_state().pos).reshape(-1, 3) - position) @ rotation
-        indices = np.flatnonzero(np.isclose(local[:, 2], 0.0, atol=1e-8)).astype(
-            np.int32
-        )
-        if not len(indices):
-            raise RuntimeError("The finger gel has no FEM vertices on the bonded face")
-        entity.set_vertex_constraints(indices, link=link)
+        if bind_vertices:
+            indices = np.flatnonzero(np.isclose(local[:, 2], 0.0, atol=1e-8)).astype(
+                np.int32
+            )
+            if not len(indices):
+                raise RuntimeError(
+                    "The finger gel has no FEM vertices on the bonded face"
+                )
+            entity.set_vertex_constraints(indices, link=link)
         tets = _numpy(entity.get_el2v())
         faces, _, _ = bind_markers(local, tets, np.empty((0, 3)))
         vertices, remap = np.unique(faces, return_inverse=True)
@@ -766,9 +771,15 @@ def _save_fingers(
     reference_m=(0.0, 0.0, 0.0),
     optics=None,
     tactile_camera=False,
+    contact_source=None,
 ):
     sensor = report["sensor"]
-    backend = "fem" if report["backend"] == "genesis-fem-sap" else "mpm"
+    if contact_source is None:
+        contact_source = (
+            "SAP rigid-FEM impulses on the gel"
+            if report["backend"] == "genesis-fem-sap"
+            else "Legacy MPM grid-rigid impulses assigned by side of the gripper midplane"
+        )
     steps, save_every = report["steps"], report["save_every"]
     for side, link, history, track in zip(
         _SIDES, _FINGERS, frames, tracks, strict=True
@@ -831,9 +842,7 @@ def _save_fingers(
             "gel": asdict(preset.gel),
             "marker_layout": asdict(preset.markers),
             "contact": {
-                "source": "SAP rigid-FEM impulses on the gel"
-                if backend == "fem"
-                else "Legacy MPM grid-rigid impulses assigned by side of the gripper midplane",
+                "source": contact_source,
                 "substep_s": STEP_S / substeps,
                 **contact_metadata(
                     loads["contact_wrench"], force_resolution, reference_m

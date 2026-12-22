@@ -28,6 +28,14 @@ from .assets import (
     plate_geometry,
 )
 from .feedback import DepthFeedback, ForceFeedback
+from .ipc import (
+    BOND_STRENGTH,
+    CONTACT_DISTANCE_M,
+    CONTACT_SOURCE,
+    BenchmarkIPC,
+    benchmark_backend,
+    require_ipc,
+)
 from .planning import Planner, pose, quat
 from .preview import Preview
 
@@ -104,7 +112,11 @@ def transform(link) -> np.ndarray:
 
 
 def add_actors(
-    scene: gs.Scene, task: BaseTask, coupling_friction: float | None
+    scene: gs.Scene,
+    task: BaseTask,
+    coupling_friction: float | None,
+    *,
+    ipc: bool = False,
 ) -> tuple[list, list, list]:
     """Build the same task assets for rigid and FEM scenes."""
     actors = []
@@ -121,7 +133,7 @@ def add_actors(
         props = MATERIALS[name]
         color = (*[v / 255 for v in props["srgb8"]], props["alpha"])
         geometry = {}
-        if coupling_friction is None and name in SOCKETS:
+        if ipc or (coupling_friction is None and name in SOCKETS):
             geometry = {"convexify": False, "watertighten": None}
         elif coupling_friction is None and name in BOTTLES:
             geometry = {
@@ -130,6 +142,12 @@ def add_actors(
             }
         elif coupling_friction is not None:
             geometry = {"convexify": False}
+        actor_friction = task.friction or 0.5
+        if ipc:
+            # The barrier requires positive separation from the table at frame zero.
+            vertices = trimesh.load_mesh(asset).vertices
+            bottom = (vertices @ frame[2, :3]).min() + frame[2, 3]
+            frame[2, 3] += max(0.0, CONTACT_DISTANCE_M - bottom)
         actor = scene.add_entity(
             gs.morphs.Mesh(
                 file=str(asset),
@@ -141,9 +159,16 @@ def add_actors(
             ),
             material=gs.materials.Rigid(
                 rho=density,
-                friction=task.friction or 0.5,
-                coup_friction=(0.5 if coupling_friction is None else coupling_friction),
-                needs_coup=coupling_friction is not None,
+                friction=actor_friction,
+                coup_friction=(
+                    coupling_friction
+                    if coupling_friction is not None
+                    else actor_friction
+                    if ipc
+                    else 0.5
+                ),
+                needs_coup=ipc or coupling_friction is not None,
+                coup_type="ipc_only" if ipc else None,
             ),
             surface=gs.surfaces.Default(
                 color=color,
@@ -172,12 +197,15 @@ class Environment:
         viewer: bool = False,
         video: bool = False,
         record: bool = True,
+        contact: str = "default",
     ) -> None:
         if save_every < 1:
             raise ValueError("Use a positive sample interval")
         self._initial_task = deepcopy(task)
         self.task = deepcopy(task)
         self.sensor = sensor
+        self.backend = benchmark_backend(sensor, contact)
+        self.ipc_enabled = contact == "ipc"
         self.viewer = viewer
         self.video = video
         self.save_trajectory = record
@@ -235,8 +263,13 @@ class Environment:
     def close(self) -> None:
         """Release solver and temporary meshes."""
         if self.scene is not None:
+            simulator = self.scene.sim
             self.scene.destroy()
             self.scene = None
+            if self.ipc_enabled:
+                # Task actors may still reference the simulator after close.
+                # Release the IPC world before another episode is built.
+                simulator._coupler = None
         self.scratch.cleanup()
 
     def _build_fem(self, folder, viewer_options):
@@ -255,25 +288,28 @@ class Environment:
             ]
         finally:
             start_scene.destroy()
-        self.scene, self.substeps = grasp._grasp_scene(
-            "fem",
-            spec,
-            0,
-            self.cameras or self.video,
-            None,
-            rigid_pairs=len(self.task.actors) > 1,
-            sap_iterations=SAP_ITERS,
-            pcg_iterations=PCG_ITERS,
-            # Genesis 1.4.6 midpoint integration can discard SAP angular impulses.
-            rigid_integrator=gs.integrator.Euler,
-            vis_options=lighting(),
-            viewer_options=viewer_options,
-        )
+        if self.ipc_enabled:
+            self._build_ipc_scene(viewer_options)
+        else:
+            self.scene, self.substeps = grasp._grasp_scene(
+                "fem",
+                spec,
+                0,
+                self.cameras or self.video,
+                None,
+                rigid_pairs=len(self.task.actors) > 1,
+                sap_iterations=SAP_ITERS,
+                pcg_iterations=PCG_ITERS,
+                # Genesis 1.4.6 midpoint integration can discard SAP angular impulses.
+                rigid_integrator=gs.integrator.Euler,
+                vis_options=lighting(),
+                viewer_options=viewer_options,
+            )
         scene = self.scene
         self.robot = grasp._add_robot(scene, path)
-        add_support(scene)
+        add_support(scene, ipc=self.ipc_enabled)
         self.actors, self.meshes, self.densities = add_actors(
-            scene, self.task, self.actor_coupling_friction
+            scene, self.task, self.actor_coupling_friction, ipc=self.ipc_enabled
         )
         mesh_path = folder / "gel.obj"
         patch = grasp.ContactPatch.full_surface(spec, self.preset.bench_refine_levels)
@@ -291,29 +327,66 @@ class Environment:
             for p, r in poses
         ]
         self.feedback = DepthFeedback(self)
+        if self.ipc_enabled:
+            coupler = self._bind_ipc()
+            for name, gel, pose in zip(grasp._FINGERS, self.gels, poses, strict=True):
+                coupler.attach_gel(gel, self.robot.get_link(name), self.offset, pose)
         return poses
 
-    def _build_rigid(self, folder, viewer_options):
+    def _build_ipc_scene(self, viewer_options):
         self.substeps = 2
-        path = _rigid_robot_asset(folder, self.gripper_offset)
         self.scene = gs.Scene(
             show_viewer=self.viewer,
             viewer_options=viewer_options,
+            renderer=gs.renderers.Rasterizer() if self.cameras or self.video else None,
             sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
+            coupler_options=gs.options.IPCCouplerOptions(
+                contact_d_hat=CONTACT_DISTANCE_M,
+                contact_constitution="ipc",
+                linear_system_solver="linear_pcg",
+            ),
             vis_options=lighting(),
         )
-        add_support(self.scene)
+
+    def _bind_ipc(self) -> BenchmarkIPC:
+        # Genesis dispatches on IPCCoupler; specialize the instance for this scene.
+        coupler = BenchmarkIPC(self.scene, self.robot, HOME, self.actors[0])
+        self.scene.sim._coupler = coupler
+        return coupler
+
+    def _build_rigid(self, folder, viewer_options):
+        path = _rigid_robot_asset(folder, self.gripper_offset)
+        if self.ipc_enabled:
+            self._build_ipc_scene(viewer_options)
+        else:
+            self.substeps = 2
+            self.scene = gs.Scene(
+                show_viewer=self.viewer,
+                viewer_options=viewer_options,
+                sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
+                vis_options=lighting(),
+            )
+        add_support(self.scene, ipc=self.ipc_enabled)
+        coupling = (
+            {"coup_type": "two_way_soft_constraint", "coup_links": grasp._FINGERS}
+            if self.ipc_enabled
+            else {}
+        )
         self.robot = self.scene.add_entity(
             gs.morphs.MJCF(file=str(path), collision=True),
-            material=gs.materials.Rigid(gravity_compensation=1.0),
+            material=gs.materials.Rigid(gravity_compensation=1.0, **coupling),
             name="franka",
         )
         self.actors, self.meshes, self.densities = add_actors(
-            self.scene, self.task, None
+            self.scene, self.task, None, ipc=self.ipc_enabled
         )
+        if self.ipc_enabled:
+            self._bind_ipc()
         self.feedback = ForceFeedback(self)
 
     def _build(self, folder):
+        if self.ipc_enabled:
+            require_ipc("cuda" if gs.backend == gs.cuda else "cpu")
         viewer_options = None
         if self.viewer:
             x = self.task.grasp[0, 3]
@@ -336,6 +409,14 @@ class Environment:
         if self.cameras:
             self._add_cameras()
         build_scene(scene, capture_camera=self.cameras or self.video or self.viewer)
+        self.initial_actor_world = (
+            {
+                name: transform(actor)
+                for name, actor in zip(self.task.actors, self.actors, strict=True)
+            }
+            if self.ipc_enabled
+            else self.task.actors
+        )
         self.command = HOME.copy()
         self.arm, self.digits = grasp._configure_robot(self.robot, self.command)
         hand_to_tcp = self._grasp_frame()
@@ -354,6 +435,8 @@ class Environment:
         if self.preset is not None:
             self._bind_pads()
         self.task.bind(self)
+        if self.ipc_enabled:
+            scene.sim.coupler.ready = True
         if self.preview:
             self.preview.task = self.task
             self.preview.capture(0, "start")
@@ -445,7 +528,13 @@ class Environment:
         self.fingers = [self.robot.get_link(name) for name in grasp._FINGERS]
         self.tracks = [
             grasp._setup_sensor(
-                "fem", gel, spec, finger, frame, self.preset.markers.positions(spec)
+                "fem",
+                gel,
+                spec,
+                finger,
+                frame,
+                self.preset.markers.positions(spec),
+                bind_vertices=not self.ipc_enabled,
             )
             for gel, finger, frame in zip(
                 self.gels, self.fingers, self.pad_poses, strict=True
@@ -551,7 +640,9 @@ class Environment:
                         links_idx_local=[finger.idx_local],
                     )
         self.scene.step()
-        if self.preset is not None:
+        if self.ipc_enabled:
+            self.contacts = self.scene.sim.coupler.contacts
+        elif self.preset is not None:
             self.contacts = grasp._sample_fem(self.scene, self.gels, None)
         self.elapsed += 1
         if self.preview:
@@ -729,18 +820,16 @@ class Environment:
             "robot_collision": self.preset is None,
         }
         if self.preset is None:
-            mechanics["finger_feedback"] = "Genesis ContactForce, outward N, left/right"
+            mechanics["finger_feedback"] = (
+                "IPC vertex contact forces, outward N, left/right"
+                if self.ipc_enabled
+                else "Genesis ContactForce, outward N, left/right"
+            )
         else:
             mechanics.update(
                 {
-                    "sap_iterations": SAP_ITERS,
-                    "pcg_iterations": PCG_ITERS,
-                    "rigid_integrator": "Euler",
                     "reference_depth_profile_mm": self.depth_profile,
                     "grasp_depth_mm": self.grasp_depth,
-                    "bond": "FEM basal vertex constraints attached to each finger",
-                    "finger_feedback": "Previous tick SAP contact wrench",
-                    "hydroelastic_modulus_pa": grasp._GRASP_HYDROELASTIC_MODULUS_PA,
                     "surface_grid": self.preset.gel.surface_grid,
                     "refine_levels": self.preset.bench_refine_levels,
                     "refine_scope": "full_surface",
@@ -748,6 +837,25 @@ class Environment:
                     "rigid_coupling_friction": self.actor_coupling_friction,
                 }
             )
+            if self.ipc_enabled:
+                mechanics.update(
+                    bond="IPC soft position constraint on basal vertices",
+                    ipc_bond_strength=BOND_STRENGTH,
+                    fem_model="Stable Neo-Hookean",
+                    finger_feedback="Previous tick IPC contact wrench",
+                )
+            else:
+                mechanics.update(
+                    sap_iterations=SAP_ITERS,
+                    pcg_iterations=PCG_ITERS,
+                    rigid_integrator="Euler",
+                    bond="FEM basal vertex constraints attached to each finger",
+                    finger_feedback="Previous tick SAP contact wrench",
+                    hydroelastic_modulus_pa=grasp._GRASP_HYDROELASTIC_MODULUS_PA,
+                )
+        if self.ipc_enabled:
+            mechanics["ipc_contact_distance_m"] = CONTACT_DISTANCE_M
+            mechanics["ipc_linear_system_solver"] = "linear_pcg"
         report = {
             "scenario": "franka_grasp" if self.preset else "franka_rigid",
             "task": self.task.name,
@@ -755,7 +863,7 @@ class Environment:
             "success": success,
             "planner": self.planner_name,
             "sensor": self.sensor,
-            "backend": "genesis-fem-sap" if self.preset else "genesis-rigid",
+            "backend": self.backend,
             "steps": len(self.actions),
             "evaluation_step": self.steps,
             "step_s": STEP_S,
@@ -780,7 +888,9 @@ class Environment:
             "slot_initial": self.slot_initial.tolist()
             if self.slot_initial is not None
             else None,
-            "initial_actor_world": {n: a.tolist() for n, a in self.task.actors.items()},
+            "initial_actor_world": {
+                name: frame.tolist() for name, frame in self.initial_actor_world.items()
+            },
             "initial_in_hand_z_m": float(self.initial_z),
             "policy_action_limit": self.task.limit,
             "control_qpos": "Row i advances physics step i to i+1. Seven arm positions in rad and a symmetric finger position in m.",
@@ -807,6 +917,7 @@ class Environment:
                     self.substeps,
                     mechanics,
                     np.zeros(len(self.history), bool),
+                    contact_source=CONTACT_SOURCE if self.ipc_enabled else None,
                 )
             np.savez(raw / "state.npz", **data)
             write_json(raw / "run.json", report)

@@ -27,6 +27,9 @@ class ForceFeedback:
             else self.DEFAULT_GRIP_N
         )
         self.drive_n: float | None = None
+        self.env = env
+        if env.ipc_enabled:
+            return
         object_links = {link.idx for link in env.actors[0].links}
         ignored = tuple(
             link.idx
@@ -46,6 +49,16 @@ class ForceFeedback:
 
     def loads_n(self) -> np.ndarray:
         """Each finger's local +Y points along its opening direction."""
+        if self.env.ipc_enabled:
+            loads = []
+            for name, force in zip(
+                grasp._FINGERS,
+                self.env.scene.sim.coupler.primary_pad_forces,
+                strict=True,
+            ):
+                _, rotation = grasp._pose(self.env.robot.get_link(name))
+                loads.append(max(0.0, float(force @ rotation[:, 1])))
+            return np.array(loads)
         return np.array([max(0.0, float(sensor.read()[1])) for sensor in self.sensors])
 
     def close_step_m(self) -> float | None:

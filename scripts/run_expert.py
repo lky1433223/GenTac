@@ -24,7 +24,12 @@ def main() -> None:
         help="Save demonstrations. Without either flag, export a two-view MP4.",
     )
     parser.add_argument("--planner", choices=("genesis", "curobo"), default="genesis")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--contact", choices=("default", "ipc"), default="default")
+    parser.add_argument(
+        "--device",
+        choices=("cpu", "cuda"),
+        help="Defaults to CUDA for IPC, CPU otherwise.",
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--episodes", type=int, default=1)
     parser.add_argument(

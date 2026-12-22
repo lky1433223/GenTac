@@ -56,11 +56,13 @@ def apply_visual(actor, name: str) -> trimesh.Trimesh:
     return _attach(actor, name, material)
 
 
-def add_support(scene: gs.Scene) -> None:
+def add_support(scene: gs.Scene, *, ipc: bool = False) -> None:
     """Keep the Z=0 contact plane and align the top of the visible plate to it."""
     scene.add_entity(
         gs.morphs.Plane(visualization=False),
-        material=gs.materials.Rigid(needs_coup=False),
+        material=gs.materials.Rigid(
+            needs_coup=ipc, coup_type="ipc_only" if ipc else None
+        ),
         name="support",
     )
     plate = scene.add_entity(
