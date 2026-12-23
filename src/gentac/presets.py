@@ -93,6 +93,7 @@ SENSORS = {
         MINI_GEL,
         MINI_HOUSING,
         MINI_MARKERS,
+        # 在传感器预设中加载对应光学 JSON，后续渲染从 camera.lights 等字段取配置。
         CameraSpec.from_json(_OPTICS / "gelsight_mini.json", plate=MINI_HOUSING.plate),
         _SOURCE + "gelsight_mini/gsmini_cfg.py",
     ),
@@ -177,6 +178,7 @@ def camera_for(
     texture: Path | None = None,
 ) -> CameraSpec:
     """Select the sensor's own optical design, then apply explicit overrides."""
+    # 取得传感器默认光学配置，并按命令行选项应用渲染器、光学文件和纹理覆盖。
     camera = get_sensor(sensor).camera
     if sensor in NO_LEGACY and renderer == "legacy":
         raise ValueError(f"{sensor} has no calibrated legacy renderer")

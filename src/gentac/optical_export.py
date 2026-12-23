@@ -65,6 +65,8 @@ def render(
                     raise ValueError(
                         "Recorded support plate differs from the optics preset"
                     )
+            # 将物理存档中的静止/变形表面、三角面和标记点交给光学渲染器；
+            # step 与 time_s 不参与成像计算，仅随渲染结果保存以对齐时间帧。
             images, info = render_tactile(
                 data["surface_rest_m"],
                 data["surface_xyz_m"],

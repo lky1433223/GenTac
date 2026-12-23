@@ -344,6 +344,7 @@ class CameraSpec:
         plate: PlateSpec | None = None,
     ) -> "CameraSpec":
         """Read settings from JSON and resolve any texture relative to the config."""
+        # 从传感器光学配置文件读取灯光、相机和材质参数，构造成 CameraSpec。
         path = Path(path)
         text = path.read_text(encoding="utf-8")
         try:
@@ -491,6 +492,7 @@ def _unit_vectors(vectors: NDArray) -> NDArray:
     return np.divide(vectors, lengths, out=np.zeros_like(vectors), where=lengths > 0)
 
 
+# 将投影后的三角面栅格化到像素网格，记录像素命中的表面三角面并提供插值函数。
 def _project_surface(
     projected: NDArray, triangles: NDArray, z: NDArray, px: NDArray, py: NDArray
 ) -> tuple[NDArray, Callable[[NDArray], NDArray], bool]:
@@ -583,6 +585,7 @@ def prepare_tactile(
     device: str = "cpu",
 ) -> Callable[[NDArray, NDArray, int], tuple[dict[str, NDArray], dict]]:
     """Cache rest UVs, texture and camera rays for successive frame batches."""
+    # 从静止网格筛出凝胶上表面，并提取唯一顶点、重建连续编号的三角面索引供渲染使用。
     vertices, triangles = np.unique(
         faces[contact_face_mask(rest, faces)], return_inverse=True
     )
@@ -590,6 +593,7 @@ def prepare_tactile(
         raise ValueError("The tactile camera requires an upper contact surface")
     triangles = triangles.reshape(-1, 3)
     material_xy = rest[vertices, :2]
+    # 统一静止表面三角形的绕序，保证后续计算的表面法线方向一致。
     rest_triangles = material_xy[triangles]
     edge_a = rest_triangles[:, 1] - rest_triangles[:, 0]
     edge_b = rest_triangles[:, 2] - rest_triangles[:, 0]
@@ -604,6 +608,7 @@ def prepare_tactile(
             raise ValueError("The plate footprint must be centered on the sensor axis")
         for edge_light in camera.edge_lights:
             edge_light.frame(material_span, camera.plate.thickness_m)
+    # 将传感器材料坐标范围归一化到 [0, 1]，建立表面顶点到纹理的 UV 映射。
     material_uv = (material_xy - material_low) / material_span
     if (
         marker_rest.ndim != 2
@@ -616,6 +621,7 @@ def prepare_tactile(
         if camera.texture_has_markers or not camera.draw_markers
         else marker_rest[:, :2]
     )
+    # TODO：后续将纹理准备独立封装，避免与相机和投影准备流程混在一起。
     texture, texture_metadata = _material_texture(
         camera, material_low, material_span, marker_xy
     )
@@ -628,6 +634,7 @@ def prepare_tactile(
         * np.min(np.array([width, height]) / material_span)
     )
     px, py = np.meshgrid(np.arange(width) + 0.5, np.arange(height) + 0.5)
+    # 根据传入的传感器相机配置判断是否启用物理光栅或光追成像。
     physical = camera.profile in ("raster", "pathtrace")
 
     def project_xy(points):
@@ -646,6 +653,7 @@ def prepare_tactile(
         if camera.radial_k1 or camera.radial_k2:
             grid = inverse_grid(slopes, focal, camera.radial_k1, camera.radial_k2)
         if device != "cuda":
+            # 按相机射线、界面位置和折射率预计算进入凝胶后的射线方向及透射率。
             origins, refracted, power = rays(
                 slopes, camera_z, camera.interface_z_m, camera.ior, camera.plate
             )
@@ -696,6 +704,7 @@ def prepare_tactile(
             else frames
         )
         for index_frame, frame in enumerate(sequence, start=first_frame):
+            # 检查凝胶表面是否穿过相机平面，或与 LED 层发生几何冲突。
             z = frame[:, 2] - camera_z
             if np.any(z <= 0):
                 raise ValueError("The contact surface crosses the tactile camera plane")
@@ -705,6 +714,7 @@ def prepare_tactile(
                 else max(led.position_m[2] for led in camera.leds) + camera.led_radius_m
             ):
                 raise ValueError("Surface intersects the LED layer")
+            # 有 GPU 渲染器时，将当前帧交给 TorchRaster 处理并跳过 CPU 成像路径。
             if gpu is not None:
                 rgb, depth, normal, smooth, overlap = gpu(frame, index_frame)
                 if overlap:
@@ -715,6 +725,7 @@ def prepare_tactile(
                 shading_frames.append(smooth)
                 continue
             projected = focal * project_xy(frame) + principal
+            # 建立图像像素与当前帧表面三角面的对应关系，供后续深度和光学采样使用。
             sample, interpolate, overlap = _project_surface(
                 projected, triangles, z, px, py
             )
@@ -730,7 +741,9 @@ def prepare_tactile(
             surface_normals = np.zeros_like(frame)
             np.add.at(surface_normals, triangles.ravel(), np.repeat(normals, 3, axis=0))
             if physical:
+                # 只取命中凝胶表面的像素对应的折射射线。
                 ray = refracted[valid]
+                # 求折射射线与命中三角面的交点，并插值纹理坐标和法线。
                 xyz, distance, uv, vertex_n, smooth = _refracted_samples(
                     frame,
                     triangles,
@@ -743,6 +756,7 @@ def prepare_tactile(
                 )
                 depth[valid] = xyz[:, 2] - camera_z
                 if camera.profile == "raster":
+                    # 计算各光源对表面采样点的照明，再按 UV 采样纹理颜色并合成像素颜色。
                     shading = direct_light(
                         camera,
                         frame,
@@ -767,6 +781,7 @@ def prepare_tactile(
                         material_span,
                     )[valid]
                 shaded = shaded * camera.exposure
+            # 非物理成像模式：按表面法线和预设光照/平场响应生成简化图像。
             else:
                 smooth = np.stack(
                     [interpolate(n / z) for n in surface_normals.T], axis=-1
@@ -828,6 +843,7 @@ def prepare_tactile(
                     / inv_depth[valid, None]
                 )
                 shaded = _sample_texture(texture, uv) * shading
+            # 对当前帧着色结果做图像后处理，并收集 RGB、深度和法线输出。
             # Blur after material modulation, in camera space. Keep invalid depth
             # pixels black and do not introduce stationary dots in the flat field.
             signal = np.zeros((height, width, 3), dtype=np.float32)
