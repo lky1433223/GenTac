@@ -1,4 +1,7 @@
-"""Fixed-bench indentation with Genesis FEM and SAP contact."""
+"""固定台架 FEM + SAP 仿真与接触采样。
+
+TODO：后续考虑重新命名本模块，使文件名更清楚地表达其职责。
+"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -158,12 +161,14 @@ def open_bench(
             sim_options=gs.options.SimOptions(
                 dt=dt_s, substeps=substeps, gravity=(0.0, 0.0, 0.0)
             ),
+            # TODO：FEM 隐式求解器的设置和效果需要进一步研究。
             fem_options=gs.options.FEMOptions(
                 use_implicit_solver=True,
                 enable_vertex_constraints=True,
                 damping_alpha=2.0,
                 damping_beta=0.005,
             ),
+            # TODO：SAP 接触求解参数及其效果需要进一步研究。
             coupler_options=gs.options.SAPCouplerOptions(
                 enable_rigid_fem_contact=True,
                 enable_fem_self_tet_contact=False,
@@ -178,6 +183,7 @@ def open_bench(
             ),
         )
         try:
+            # TODO：后续统一封装传感器实体的添加流程，供不同物理后端共用。
             backing, housing_size, housing_center = add_backing(
                 scene, spec, housing, Path(scratch), capture_camera
             )
@@ -194,6 +200,8 @@ def open_bench(
                     nu=spec.poisson,
                     rho=spec.density,
                     friction_mu=spec.friction,
+                    # 隐式 FEM + SAP 仅支持二次型能量本构（linear / linear_corotated），
+                    # 不支持 stable_neohookean；默认 linear_corotated 兼顾大旋转与 MPM 对照。
                     model=spec.model,
                     hydroelastic_modulus=hydroelastic_modulus_pa,
                 ),

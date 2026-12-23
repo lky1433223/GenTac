@@ -1,5 +1,7 @@
 """Common bench geometry and prescribed target path for both contact solvers."""
 
+# TODO：后续重新考虑本模块及共用运行流程的命名。
+
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -45,6 +47,7 @@ def init_bench_device() -> None:
     print(f"Genesis backend: {gs.backend} · device: {gs.device}", flush=True)
 
 
+# TODO：后续将台架压头与滑台的 URDF 生成逻辑独立出去。
 def stage_urdf(
     radius_m: float,
     shape: str = "sphere",
@@ -503,6 +506,7 @@ def run_stage(
                 stage.control_dofs_position([lateral, -travel], dofs)
         if step:
             scene.step()
+        # 按固定步数采样，并额外保留最后一步和动作边界。
         save = step % save_every == 0 or step == steps or step in boundary_steps
         if force_mode or (motion is not None and save):
             velocity = tool.get_vel().detach().cpu().numpy().reshape(3).copy()
@@ -520,10 +524,17 @@ def run_stage(
         if not save:
             continue
         if step:
+            # 读取本采样帧实际检测到的接触点和对应接触力，均为 (N, 3)：位置单位 m，力单位 N。
+            # SAP 的点对应刚体-FEM 接触对；MPM 的点对应发生刚体接触响应的背景网格节点。
+            # 无接触时 N=0；每帧 N 可变，数据按帧拼接并由 contact_offsets 标出边界。
             xyz, force = sample_contacts()
             points.append(xyz)
             forces.append(force)
+        # 记录每帧接触数据在拼接数组中的结束位置，供后续按帧切分。
         offsets.append(offsets[-1] + (len(xyz) if step else 0))
+        # 读取表面顶点坐标，形状为 (V, 3)，单位 m；静止表面网格固定，因此 V 在各帧不变。
+        # FEM 读取 FEM 网格顶点；MPM 返回绑定到粒子位移的 MaterialSurface 顶点，不是全部粒子。
+        # 初始帧直接使用静止表面 rest，后续帧调用后端提供的采样函数。
         frames.append(sample_positions() if step else rest)
         centers.append(tool.get_pos().detach().cpu().numpy().reshape(3).copy())
         if motion is not None and sample_backend_positions is not None:

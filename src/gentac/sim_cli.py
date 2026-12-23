@@ -16,6 +16,7 @@ def main(task: str) -> None:
     parser.add_argument("--backend", choices=("fem", "mpm"))
     if task == "press":
         parser.add_argument("--shape", choices=TOOLS)
+    # TODO: 后续确认 YAML 是否作为统一的实验配置入口。
     parser.add_argument("--motion", help="Motion preset or path to a YAML sequence")
     parser.add_argument("--config", type=Path, help="Experiment YAML")
     parser.add_argument("--out", type=Path)

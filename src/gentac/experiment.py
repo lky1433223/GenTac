@@ -150,6 +150,7 @@ def resolve(
 
 def simulate(task: str, config: dict, output: Path, *, overwrite: bool = False) -> dict:
     """Run one fixed-probe or two-finger experiment without a camera or renderer."""
+    # TODO: 后续整理 resolve() 配置向下游任务函数传递的过程。
     obj = config["object"]
     sim = config["simulation"]
     dt = sim["dt_s"]
@@ -206,8 +207,10 @@ def simulate(task: str, config: dict, output: Path, *, overwrite: bool = False) 
                 if sim.get("grid_mm") is not None
                 else None,
             )
+
         print("Saving physics…", flush=True)
         report = package(raw, folder, config)
+
         summary = f"{report['steps']} steps · {perf_counter() - start:.2f}s"
         if task == "grasp":
             summary += f" · grasp={report['grasp_succeeded']} release={report['release_succeeded']}"

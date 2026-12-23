@@ -1,4 +1,7 @@
-"""Genesis MPM gel dynamics with the Legacy rigid contact coupler."""
+"""固定台架 MPM + Legacy 仿真与接触采样。
+
+TODO：后续考虑重新命名本模块，使文件名更清楚地表达其职责。
+"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -84,17 +87,23 @@ def mpm_substeps(
     dt_s: float = STEP_S,
 ) -> int:
     """Choose explicit substeps from the grid spacing and elastic wave speed."""
+    # MPM 为显式求解器，子步长需满足 CFL 稳定性条件：
+    # 先由杨氏模量 E、泊松比 nu 和密度 rho 算弹性纵波波速 c = sqrt((lam + 2*mu) / rho)，
+    # 再取 Genesis 建议上限 0.02 * min(particle, grid) 与 0.28 * grid / c 的较小值作为稳定子步长，
+    # 由此向上取整得到每步所需子步数（通常远大于隐式 FEM 的固定子步数）。
     e, nu = spec.young_pa, spec.poisson
     mu = e / (2 * (1 + nu))
     lam = e * nu / ((1 + nu) * (1 - 2 * nu))
     wave_speed = np.sqrt((lam + 2 * mu) / spec.density)
     particle, grid = _spacing(spec, particle_spacing_m, grid_spacing_m)
-    # Respect Genesis' 0.02 * dx guidance even with a finer background grid.
     stable_dt = min(0.02 * min(particle, grid), 0.28 * grid / wave_speed)
     return max(1, int(np.ceil(dt_s / stable_dt)))
 
 
 def _model(spec: GelSpec) -> str:
+    # 将共享 GelSpec.model 映射到 Genesis MPM 的本构命名；
+    # 默认 linear_corotated -> corotation（Fixed Corotated）与 FEM 小应变等价且支持大旋转，
+    # 但大压缩下体积项（MPM 为 J(J-1)，FEM 为线性 tr(eps)）存在公式差异。
     try:
         return {"linear_corotated": "corotation", "stable_neohookean": "neohooken"}[
             spec.model
@@ -454,6 +463,7 @@ def open_bench(
     padding = 7 * max(particle, grid)
     init_bench_device()
     with TemporaryDirectory(prefix="gentac-mpm-") as scratch:
+        # TODO：MPM 求解与网格参数的设置需要进一步确认。
         scene = gs.Scene(
             show_viewer=False,
             renderer=gs.renderers.Rasterizer() if capture_camera else None,
@@ -479,6 +489,7 @@ def open_bench(
             coupler_options=gs.options.LegacyCouplerOptions(),
         )
         try:
+            # 为 Legacy 接触耦合器安装记录器，用于采集压头与凝胶的接触点和接触力。
             recorder = install_contact_recorder(scene)
             backing, housing_size, housing_center = add_backing(
                 scene, spec, housing, Path(scratch), capture_camera
@@ -495,6 +506,7 @@ def open_bench(
                     xyz=xyz,
                     yaw=yaw,
                 ),
+                # TODO：确认 MPM 的 coup_softness 与 SAP 路线设置不一致是否合理。
                 material=gs.materials.Rigid(
                     coup_friction=spec.friction, coup_softness=softness
                 ),

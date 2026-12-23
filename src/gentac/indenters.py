@@ -5,6 +5,7 @@ from functools import lru_cache
 import numpy as np
 import trimesh
 
+# TODO: 后续逐个核对并对齐生成的接触形状与 UniVTAC 对应形状。
 # Name mappings only. No original USD dimensions or model files are assumed.
 TOOLS = {
     "sphere": "球头",

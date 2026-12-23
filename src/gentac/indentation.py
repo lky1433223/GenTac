@@ -70,6 +70,7 @@ def run(
     clearance_m: float | None = None,
 ) -> dict:
     """Simulate a fixed, world-aligned sensor and save its surface and marker trajectories."""
+    # 检查输入参数及控制选项是否兼容。
     if not np.isfinite(dt_s) or dt_s <= 0:
         raise ValueError("dt_s must be positive and finite")
     if clearance_m is not None and (not np.isfinite(clearance_m) or clearance_m < 0):
@@ -86,6 +87,8 @@ def run(
         depth_m = 0.0005
     if control is not None and (depth_m is not None or slide_m):
         raise ValueError("Force control does not accept depth or slide targets")
+
+    # 补齐传感器预设，并检查后端相关参数。
     preset = get_sensor(sensor)
     gel = gel or preset.gel
     markers = markers or preset.markers
@@ -113,6 +116,7 @@ def run(
         raise ValueError("Particle spacing and grid spacing require the MPM backend")
     if refine_levels is None:
         refine_levels = preset.bench_refine_levels
+    # 将动作描述展开为逐步运动目标，并根据压头运动范围确定接触区域。
     x, y = offset_m
     compiled = None
     path = np.asarray([(x, y), (x + slide_m, y)])
@@ -156,6 +160,7 @@ def run(
         tuple(patch_upper),
         refine_levels,
     )
+    # 检查输出路径和读数设置，再选择 FEM 或 MPM 后端。
     if output.exists() and not overwrite:
         raise FileExistsError(
             f"{output} already exists. Choose a new directory or pass --overwrite."
@@ -178,6 +183,7 @@ def run(
     else:
         from .mpm import simulate
 
+    # 运行物理仿真，取得凝胶、压头和接触状态。
     markers_rest = markers.positions(gel)
     state = simulate(
         gel,
@@ -205,6 +211,7 @@ def run(
         release=release,
         shape=shape,
     )
+    # 根据仿真状态计算载荷、表面几何和标记点运动。
     offsets = state["contact_offsets"]
     loads = contact_series(
         state["contact_points_m"],
@@ -232,6 +239,7 @@ def run(
         info = dict(state["backend_info"])
     markers_xyz = np.einsum("fkvi,kv->fki", positions[:, marker_faces], marker_weights)
     marker_disp = markers_xyz - markers_xyz[0]
+    # 从体网格或 MPM 表面网格中提取唯一表面顶点，并整理静止/逐帧变形位置与三角面索引。
     surface_vertices, face_indices = np.unique(faces, return_inverse=True)
     surface_rest = rest[surface_vertices]
     surface_xyz = positions[:, surface_vertices]
@@ -272,6 +280,8 @@ def run(
     folds = np.count_nonzero(u[..., 0] * v[..., 1] - u[..., 1] * v[..., 0] <= 0, axis=1)
     mesh = tool_mesh(shape, radius) if shape not in PRIMITIVES else None
     tool_size = mesh.extents.tolist() if mesh is not None else [2 * radius] * 3
+    # TODO：后续封装 report，避免在此处零散地连续填写字段。
+    # 汇总实验配置、仿真诊断和结果指标。
     report = {
         "refinement": {
             **asdict(patch),
@@ -368,6 +378,7 @@ def run(
         "max_marker_in_plane_m": peak_marker_xy,
         "max_surface_overlap_m": max(overlap),
     }
+    # 整理要存档的时序数组及可选相机数据。
     arrays = dict(
         step=state["step"],
         time_s=state["time_s"],
@@ -474,6 +485,7 @@ def run(
     else:
         report["stage"]["control"] = "position"
         arrays["indenter_target_center_m"] = state["indenter_target_center"]
+    # 保存实验数据与报告，并返回保存结果。
     return _save_run(output, arrays, report, tactile_camera, overwrite)
 
 
