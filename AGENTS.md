@@ -143,6 +143,42 @@ Usage notes:
 <location>global</location>
 </skill>
 
+<skill>
+<name>grill-me</name>
+<description>A relentless interview to sharpen a plan or design.</description>
+<location>global</location>
+</skill>
+
+<skill>
+<name>grilling</name>
+<description>Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.</description>
+<location>global</location>
+</skill>
+
+<skill>
+<name>in-your-own-words</name>
+<description>"Restate in your own words what you think the user's goals are and what problem they're trying to solve. Use for /in-your-own-words."</description>
+<location>global</location>
+</skill>
+
+<skill>
+<name>reframe</name>
+<description>"Teach the expert words for what the operator is building, borrow words from neighboring fields that solved the same problem, then rewrite their description with them. Use for /reframe."</description>
+<location>global</location>
+</skill>
+
+<skill>
+<name>tdd</name>
+<description>"Use only when the user explicitly asks for TDD, a failing test, or a regression test, OR when the bug has an obvious cheap local test target. Skip when the test path is unclear, expensive, integration-heavy, or not requested."</description>
+<location>global</location>
+</skill>
+
+<skill>
+<name>why</name>
+<description>"Use for 'why does X work this way', 'why we picked Y', design rationale, regressions, postmortems, or data-backed thresholds. Returns a cited read on decisions and tradeoffs. Use how for runtime behavior."</description>
+<location>global</location>
+</skill>
+
 </available_skills>
 <!-- SKILLS_TABLE_END -->
 
