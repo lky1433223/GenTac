@@ -253,6 +253,7 @@ def _grasp_scene(
     vis_options=None,
     viewer_options=None,
 ):
+    # TODO：验证 grasp 中 FEM 和 MPM 的仿真参数是否与固定台架实验对齐。
     if backend == "fem":
         substeps = SUBSTEPS
         solver_options = {
@@ -501,6 +502,7 @@ def _simulate(
     object_mass,
     patch,
 ):
+    # TODO：确认抓取实验中的凝胶配置是否与固定台架实验对齐。
     spec = preset.gel
     marks = preset.markers.positions(spec)
     with TemporaryDirectory(prefix="gentac-grasp-") as scratch:
