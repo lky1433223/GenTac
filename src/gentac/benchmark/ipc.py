@@ -11,6 +11,9 @@ from .. import grasp
 
 CONTACT_DISTANCE_M = 0.0002
 BOND_STRENGTH = 100.0
+IPC_EPS_VELOCITY = 0.01
+IPC_PAD_TRANSLATION_STRENGTH = 0.6
+IPC_PAD_ROTATION_STRENGTH = 10.0
 CONTACT_SOURCE = "libuipc normal and friction energy gradients on deformed vertices"
 
 
@@ -149,20 +152,11 @@ class BenchmarkIPC(IPCCoupler):
         self.primary_pad_forces.fill(0.0)
 
     def _apply_abd_coupling_forces(self):
+        # Sample IPC vertex contact gradients for feedback and recording.
+        # Robot links drive IPC through compliant SoftTransformConstraints
+        # (two_way_coupling=False) so stiff barrier gradients do not destabilize
+        # Genesis rigid-body integration.
         self.contacts = self._sample_contacts()
-        if self.bonds:
-            return
-        # IPC-only actors already receive their contact forces in the IPC solve.
-        # Transfer only the resolved pad loads to the Genesis articulation.
-        for name, (points, forces) in zip(grasp._FINGERS, self.contacts, strict=True):
-            if len(points):
-                link = self.robot.get_link(name)
-                arm = points - grasp._numpy(link.get_pos())
-                self.robot.apply_links_external_wrench(
-                    force=forces.sum(axis=0)[None],
-                    torque=np.cross(arm, forces).sum(axis=0)[None],
-                    links_idx_local=[link.idx_local],
-                )
 
     def _sample_contacts(self) -> list[tuple[np.ndarray, np.ndarray]]:
         import uipc

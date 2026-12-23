@@ -32,6 +32,9 @@ from .ipc import (
     BOND_STRENGTH,
     CONTACT_DISTANCE_M,
     CONTACT_SOURCE,
+    IPC_EPS_VELOCITY,
+    IPC_PAD_ROTATION_STRENGTH,
+    IPC_PAD_TRANSLATION_STRENGTH,
     BenchmarkIPC,
     benchmark_backend,
     require_ipc,
@@ -340,10 +343,15 @@ class Environment:
             viewer_options=viewer_options,
             renderer=gs.renderers.Rasterizer() if self.cameras or self.video else None,
             sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
+            rigid_options=gs.options.RigidOptions(enable_collision=False),
             coupler_options=gs.options.IPCCouplerOptions(
                 contact_d_hat=CONTACT_DISTANCE_M,
                 contact_constitution="ipc",
-                linear_system_solver="linear_pcg",
+                contact_friction_enable=True,
+                contact_eps_velocity=IPC_EPS_VELOCITY,
+                constraint_strength_translation=IPC_PAD_TRANSLATION_STRENGTH,
+                constraint_strength_rotation=IPC_PAD_ROTATION_STRENGTH,
+                two_way_coupling=False,
             ),
             vis_options=lighting(),
         )
@@ -368,7 +376,12 @@ class Environment:
             )
         add_support(self.scene, ipc=self.ipc_enabled)
         coupling = (
-            {"coup_type": "two_way_soft_constraint", "coup_links": grasp._FINGERS}
+            {
+                "coup_type": "two_way_soft_constraint",
+                "coup_links": grasp._FINGERS,
+                "friction": 1.0,
+                "coup_friction": 1.0,
+            }
             if self.ipc_enabled
             else {}
         )
@@ -626,7 +639,7 @@ class Environment:
         """Advance one Genesis step while retaining the current drive targets."""
         while self.paused and self.scene.viewer.is_alive():
             self.scene.viewer.sleep(0.05)
-        if self.preset is not None:
+        if self.preset is not None and not self.ipc_enabled:
             for finger, (points, forces) in zip(
                 self.fingers, self.contacts, strict=True
             ):

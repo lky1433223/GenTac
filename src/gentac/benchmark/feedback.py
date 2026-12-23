@@ -28,6 +28,7 @@ class ForceFeedback:
         )
         self.drive_n: float | None = None
         self.env = env
+        self._ipc_load_streak = 0
         if env.ipc_enabled:
             return
         object_links = {link.idx for link in env.actors[0].links}
@@ -62,7 +63,17 @@ class ForceFeedback:
         return np.array([max(0.0, float(sensor.read()[1])) for sensor in self.sensors])
 
     def close_step_m(self) -> float | None:
-        """Approach in position mode, then hold inward force at first contact."""
+        """Approach in position mode, then hold inward force or compliant IPC load."""
+        if self.env.ipc_enabled:
+            loads = self.loads_n()
+            if np.all(loads >= self.grip_n):
+                self._ipc_load_streak += 1
+                if self._ipc_load_streak >= 3:
+                    self._ipc_load_streak = 0
+                    return None
+                return 0.00002
+            self._ipc_load_streak = 0
+            return 0.00005 if np.any(loads > 0.0) else 0.0005
         if self.drive_n is not None or np.any(self.loads_n() > 0):
             self.drive_n = self.grip_n
             return None
@@ -82,6 +93,8 @@ class ForceFeedback:
     def rotation_limits(self) -> tuple[bool, bool]:
         """Return whether to loosen on slow rotation or tighten on fast rotation."""
         load = self.loads_n().max()
+        if self.env.ipc_enabled:
+            return bool(load > 2.5), bool(load < 3.5)
         return bool(load > 1.5), bool(load < 2.5)
 
     def min_depth_mm(self) -> float:

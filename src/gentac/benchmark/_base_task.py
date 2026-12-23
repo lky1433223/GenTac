@@ -207,6 +207,7 @@ class BaseTask:
             current = self._robot_manager.get_gripper_qpos()
             step = self._tactile_manager.gripper_step(opening, depth_threshold)
             if step is None or np.isclose(current, qpos, atol=1e-5):
+                last = current
                 break
             target = (
                 qpos
