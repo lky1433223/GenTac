@@ -2,3 +2,9 @@
 __pycache__/
 output/
 /.idea/
+.DS_Store
+.codegraph/
+.codex/
+.gemini/
+.vscode/
+third_party/
