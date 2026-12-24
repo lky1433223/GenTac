@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from gentac.benchmark import Environment, sample
-from gentac.recording import SIDES
+from gentac.io.recording import SIDES
 
 
 def _ensure_genesis_cpu() -> None:

@@ -36,9 +36,10 @@ from .bench import (
     stage_morph,
     validate_bench,
 )
-from .force_control import ForceControl
-from .motion import Motion
-from .sensor import MINI_HOUSING, ContactPatch, GelSpec, HousingSpec, make_gel_mesh
+from .sensors.geometry import make_gel_mesh
+from .sensors.spec import MINI_HOUSING, ContactPatch, GelSpec, HousingSpec
+from .stage.force_control import ForceControl
+from .stage.motion import Motion
 
 BOND_STIFFNESS_N_M = 5_000.0
 

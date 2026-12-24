@@ -4,9 +4,9 @@ from argparse import ArgumentParser
 from pathlib import Path
 
 from .experiment import resolve, simulate
-from .indenters import TOOLS
-from .presets import SENSORS
-from .recording import destination
+from .io.recording import destination
+from .sensors.presets import SENSORS
+from .stage.indenter import TOOLS
 
 
 def main(task: str) -> None:

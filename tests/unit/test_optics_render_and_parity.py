@@ -9,11 +9,11 @@ import pytest
 import torch
 from scipy.ndimage import gaussian_filter1d
 
-from gentac.markers import contact_face_mask
 from gentac.plate_optics import edge_emitters, edge_samples
-from gentac.presets import camera_for, get_sensor
 from gentac.raster import rasterize as np_rasterize
 from gentac.refraction import project, rays
+from gentac.sensors.markers import contact_face_mask
+from gentac.sensors.presets import camera_for, get_sensor
 from gentac.shadow import boundary_topology, visible_from_led
 from gentac.tactile_camera import (
     CameraSpec,

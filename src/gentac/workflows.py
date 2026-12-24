@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-from .dashboard import review
 from .experiment import resolve, simulate
-from .media import export_views
+from .io.recording import destination
 from .optical_export import render
-from .recording import destination
+from .viz.dashboard import review
+from .viz.media import export_views
 
 
 def experiment(

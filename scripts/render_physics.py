@@ -3,8 +3,8 @@
 import argparse
 from pathlib import Path
 
-from gentac.media import export_views
-from gentac.physics_views import DEBUG_KINDS, DEFAULT_KINDS, PHYSICS_VIEWS
+from gentac.viz.media import export_views
+from gentac.viz.physics_views import DEBUG_KINDS, DEFAULT_KINDS, PHYSICS_VIEWS
 
 
 def main() -> None:

@@ -9,12 +9,13 @@ import pytest
 from PIL import Image
 
 from gentac.imager import distort, inverse_grid, readout, resample
-from gentac.markers import contact_face_mask
 from gentac.plate_optics import edge_emitters, edge_samples
-from gentac.presets import camera_for, get_sensor
 from gentac.raster import rasterize
 from gentac.refraction import fresnel, project, rays
-from gentac.sensor import PlateSpec, make_gel_mesh
+from gentac.sensors.geometry import make_gel_mesh
+from gentac.sensors.markers import contact_face_mask
+from gentac.sensors.presets import camera_for, get_sensor
+from gentac.sensors.spec import PlateSpec
 from gentac.shadow import boundary_topology, visible_from_led
 from gentac.speckle import speckle_texture
 from gentac.tactile_camera import EdgeLight

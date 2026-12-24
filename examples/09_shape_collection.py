@@ -2,8 +2,8 @@
 
 from _cli import Run, parser
 
-from gentac.indenters import UNIVTAC
-from gentac.recording import ROOT, destination
+from gentac.io.recording import ROOT, destination
+from gentac.stage.indenter import UNIVTAC
 
 if __name__ == "__main__":
     cli = parser(__doc__)

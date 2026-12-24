@@ -4,8 +4,8 @@ import argparse
 from pathlib import Path
 
 from gentac.benchmark import TASKS, run_expert
-from gentac.presets import SENSORS
-from gentac.recording import destination
+from gentac.io.recording import destination
+from gentac.sensors.presets import SENSORS
 
 
 def main() -> None:

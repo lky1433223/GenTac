@@ -9,8 +9,8 @@ import pytest
 
 from gentac.bench import STEP_S
 from gentac.experiment import mapping, read_yaml, resolve
-from gentac.force_control import HOLD, ForceControl, HoldCriteria, summarize_loads
-from gentac.motion import compile_motion
+from gentac.stage.force_control import HOLD, ForceControl, HoldCriteria, summarize_loads
+from gentac.stage.motion import compile_motion
 
 # ---------------------------------------------------------------------------
 # U3.1: compile_motion

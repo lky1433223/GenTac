@@ -14,7 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 from time import monotonic, sleep
 
-from .recording import ROOT, read_json
+from .io.recording import ROOT, read_json
 
 Case = tuple[str, str, str, str]
 Command = tuple[str | Path, ...]

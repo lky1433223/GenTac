@@ -10,7 +10,7 @@ from _cli import parser
 
 from gentac.batch import Case, Command, run_batch
 from gentac.experiment import read_yaml, resolve
-from gentac.recording import ROOT, destination
+from gentac.io.recording import ROOT, destination
 
 # 每项只保留想跑的值。单项元组也要保留末尾逗号，例如 ("sphere",)。
 SENSORS = ("gelsight_mini", "gf225", "xense_photon", "lab_white")

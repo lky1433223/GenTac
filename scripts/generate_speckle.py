@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from gentac.recording import destination
+from gentac.io.recording import destination
 from gentac.speckle import speckle_texture
 
 

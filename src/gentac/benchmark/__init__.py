@@ -6,7 +6,7 @@ from pathlib import Path
 import genesis as gs
 
 from ..bench import STEP_S
-from ..recording import staged, write_json
+from ..io.recording import staged, write_json
 from .environment import Environment
 from .expert import Expert
 from .planning import PlanningError

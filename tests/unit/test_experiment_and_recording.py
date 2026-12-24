@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 import yaml
 
-from gentac.contact import contact_metadata, contact_series
-from gentac.presets import SensorSpec, get_sensor
-from gentac.recording import SIDES, Recording, package, read_json, staged, write_json
+from gentac.io.recording import SIDES, Recording, package, read_json, staged, write_json
+from gentac.sensors.presets import SensorSpec, get_sensor
+from gentac.sensors.readings import contact_metadata, contact_series
 from tests.conftest import build_synthetic_indentation
 
 

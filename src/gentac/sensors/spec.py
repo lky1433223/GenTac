@@ -8,13 +8,6 @@ import numpy as np
 import trimesh
 from numpy.typing import NDArray
 
-# Stage 1 compatibility: legacy tactile_camera.py validates isinstance(plate, gentac.sensor.PlateSpec).
-# Once legacy gentac.sensor is removed in Stage 3, this cleanly falls back to object.
-try:
-    from ..sensor import PlateSpec as _PlateSpecBase
-except ImportError:
-    _PlateSpecBase = object
-
 
 @dataclass(frozen=True)
 class GelSpec:
@@ -56,7 +49,7 @@ class GelSpec:
 
 
 @dataclass(frozen=True)
-class PlateSpec(_PlateSpecBase):
+class PlateSpec:
     """Rigid acrylic bonded at z=0. Its footprint follows the gel."""
 
     thickness_m: float

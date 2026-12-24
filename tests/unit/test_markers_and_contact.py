@@ -6,15 +6,16 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from gentac.contact import (
+from gentac.sensors.geometry import make_gel_mesh
+from gentac.sensors.markers import bind_markers, bind_surface_markers, contact_face_mask
+from gentac.sensors.presets import get_sensor
+from gentac.sensors.readings import (
     contact_metadata,
     contact_readings,
     contact_series,
     surface_force_map,
 )
-from gentac.markers import bind_markers, bind_surface_markers, contact_face_mask
-from gentac.presets import get_sensor
-from gentac.sensor import GelSpec, make_gel_mesh
+from gentac.sensors.spec import GelSpec
 
 
 def _tetrahedralize_gel(

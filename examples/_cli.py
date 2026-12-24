@@ -6,7 +6,7 @@ import sys
 from argparse import ArgumentParser
 from pathlib import Path
 
-from gentac.recording import ROOT
+from gentac.io.recording import ROOT
 
 
 def parser(description: str | None) -> ArgumentParser:

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from gentac.optical_export import render
-from gentac.presets import RENDERERS
+from gentac.sensors.presets import RENDERERS
 
 
 def main() -> None:

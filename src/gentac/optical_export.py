@@ -5,11 +5,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .media import encode
-from .presets import camera_for
-from .progress import timed
-from .recording import Recording, staged, write_json
+from .io.progress import timed
+from .io.recording import Recording, staged, write_json
+from .sensors.presets import camera_for
 from .tactile_camera import render_tactile
+from .viz.media import encode
 
 
 def render(

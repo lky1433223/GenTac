@@ -13,9 +13,9 @@ from scipy.spatial.transform import Rotation
 
 from .. import grasp
 from ..bench import STEP_S, build_scene
-from ..contact import contact_readings
-from ..presets import get_sensor
-from ..recording import package, staged, write_json
+from ..io.recording import package, staged, write_json
+from ..sensors.presets import get_sensor
+from ..sensors.readings import contact_readings
 from ..tactile_camera import prepare_tactile
 from ._base_task import BaseTask
 from .assets import (

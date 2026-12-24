@@ -4,14 +4,14 @@ import argparse
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from gentac.dashboard import LAYOUTS, combine_videos, review
 from gentac.experiment import mapping, read_yaml
-from gentac.physics_views import PHYSICS_VIEWS
-from gentac.recording import destination
+from gentac.io.recording import destination
+from gentac.viz.dashboard import LAYOUTS, combine_videos, review
+from gentac.viz.physics_views import PHYSICS_VIEWS
 
 
 def main() -> None:
-    """Review experiments, an older chapter manifest or independent clips."""
+    """Review experiments or combine independent MP4 clips."""
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("sources", type=Path, nargs="+")
     p.add_argument("--layout", choices=LAYOUTS)
@@ -20,27 +20,10 @@ def main() -> None:
     p.add_argument("--renders", nargs="+")
     p.add_argument("--config", type=Path)
     p.add_argument("--fps", type=int)
-    p.add_argument(
-        "--out", type=Path, help="Output MP4, or directory for legacy manifest"
-    )
+    p.add_argument("--out", type=Path, help="Output MP4 path")
     p.add_argument("--overwrite", action="store_true")
-    p.add_argument(
-        "--shape-report", action="store_true", help="Legacy chapter manifest only"
-    )
     a = p.parse_args()
     try:
-        if len(a.sources) == 1 and a.sources[0].suffix == ".json":
-            from gentac.review import render_review
-
-            out = a.out or destination("review")
-            print(render_review(a.sources[0], out, overwrite=a.overwrite))
-            if a.shape_report:
-                from gentac.shape_report import shape_report
-
-                shape_report(a.sources[0], out)
-            return
-        if a.shape_report:
-            p.error("--shape-report requires a legacy manifest")
         if all(s.suffix.lower() == ".mp4" for s in a.sources):
             combine_videos(
                 a.sources,

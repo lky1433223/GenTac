@@ -15,8 +15,8 @@ import pytest
 import yaml
 
 from gentac.experiment import resolve, simulate
-from gentac.markers import contact_face_mask
-from gentac.recording import Recording
+from gentac.io.recording import Recording
+from gentac.sensors.markers import contact_face_mask
 
 pytestmark = pytest.mark.smoke
 

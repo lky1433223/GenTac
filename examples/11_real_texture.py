@@ -9,8 +9,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import gaussian_filter
 
+from gentac.io.recording import ROOT, destination
 from gentac.optical_export import render
-from gentac.recording import ROOT, destination
 
 
 def main() -> None:

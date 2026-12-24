@@ -2,8 +2,8 @@
 
 from _cli import Run, parser
 
-from gentac.presets import SENSORS
-from gentac.recording import destination
+from gentac.io.recording import destination
+from gentac.sensors.presets import SENSORS
 
 if __name__ == "__main__":
     cli = parser(__doc__)

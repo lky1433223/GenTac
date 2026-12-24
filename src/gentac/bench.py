@@ -10,11 +10,12 @@ from typing import Any
 
 import numpy as np
 
-from .force_control import HOLD, ForceControl
-from .indenters import PRIMITIVES, TOOLS, lower_samples, tool_mesh
-from .motion import Motion
-from .progress import progress
-from .sensor import GelSpec, HousingSpec, make_tapered_housing
+from .io.progress import progress
+from .sensors.geometry import make_tapered_housing
+from .sensors.spec import GelSpec, HousingSpec
+from .stage.force_control import HOLD, ForceControl
+from .stage.indenter import PRIMITIVES, TOOLS, lower_samples, tool_mesh
+from .stage.motion import Motion
 
 STEP_S = 0.002
 GAP_M = 0.0001

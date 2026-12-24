@@ -7,6 +7,14 @@ from .markers import (
     bind_surface_markers,
     contact_face_mask,
 )
+from .mount import (
+    FixedBenchMount,
+    MountedSensor,
+    MountTarget,
+    PendingMount,
+    RobotLinkMount,
+    SensorInstaller,
+)
 from .presets import (
     RENDERERS,
     SENSORS,
@@ -48,6 +56,7 @@ __all__ = [
     "RENDERERS",
     "SENSORS",
     "ContactPatch",
+    "FixedBenchMount",
     "GF225Sensor",
     "GelSightMiniSensor",
     "GelSpec",
@@ -55,7 +64,12 @@ __all__ = [
     "LabWhiteSensor",
     "MarkerBinding",
     "MarkerGrid",
+    "MountTarget",
+    "MountedSensor",
+    "PendingMount",
     "PlateSpec",
+    "RobotLinkMount",
+    "SensorInstaller",
     "SensorRegistry",
     "SensorSpec",
     "TactileReading",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,8 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from gentac.benchmark import TASKS
-from gentac.presets import SENSORS
-from gentac.recording import destination, read_json, write_json
+from gentac.io.recording import destination, read_json, write_json
+from gentac.sensors.presets import SENSORS
 
 
 def _run_task(root: Path, task: str, options: dict[str, object]) -> dict:
@@ -106,11 +105,11 @@ def main() -> None:
     if args.episodes < 1 or args.seed < 0 or args.save_every < 1:
         parser.error("seed must be nonnegative, and episodes/save-every positive")
     if args.video and (args.episodes != 1 or args.max_attempts is not None):
-        parser.error("--episodes and --max-attempts are recording options, not video options")
+        parser.error(
+            "--episodes and --max-attempts are recording options, not video options"
+        )
     max_attempts = (
-        args.max_attempts
-        if args.max_attempts is not None
-        else max(10, args.episodes)
+        args.max_attempts if args.max_attempts is not None else max(10, args.episodes)
     )
     if max_attempts < args.episodes:
         parser.error("--max-attempts must be at least --episodes")

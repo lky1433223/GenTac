@@ -24,13 +24,13 @@ from .bench import (
     surface_overlap,
     validate_bench,
 )
-from .contact import contact_metadata, contact_series, surface_force_map
-from .force_control import HOLD, ForceControl, summarize_loads
-from .indenters import PRIMITIVES, tool_mesh
-from .markers import bind_markers, bind_surface_markers, contact_face_mask
-from .motion import compile_motion
-from .presets import get_sensor
-from .sensor import ContactPatch, GelSpec, HousingSpec, MarkerGrid
+from .sensors.markers import bind_markers, bind_surface_markers, contact_face_mask
+from .sensors.presets import get_sensor
+from .sensors.readings import contact_metadata, contact_series, surface_force_map
+from .sensors.spec import ContactPatch, GelSpec, HousingSpec, MarkerGrid
+from .stage.force_control import HOLD, ForceControl, summarize_loads
+from .stage.indenter import PRIMITIVES, tool_mesh
+from .stage.motion import compile_motion
 from .tactile_camera import CameraSpec, render_tactile
 
 DEFAULT_RADIUS_M = 0.003

@@ -8,10 +8,10 @@ from time import perf_counter
 import yaml
 
 from .bench import STEP_S
-from .indenters import TOOLS
-from .presets import SENSORS
-from .progress import timed
-from .recording import ROOT, package, staged
+from .io.progress import timed
+from .io.recording import ROOT, package, staged
+from .sensors.presets import SENSORS
+from .stage.indenter import TOOLS
 
 
 def mapping(value: object, allowed: set[str], where: str) -> dict:

@@ -6,8 +6,8 @@ from pathlib import Path
 
 from gentac.bench import SHAPES
 from gentac.indentation import BACKENDS
-from gentac.interactive import Session, run_interactive
-from gentac.presets import SENSORS
+from gentac.sensors.presets import SENSORS
+from gentac.viz.interactive import Session, run_interactive
 
 
 def main() -> None:

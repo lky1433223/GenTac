@@ -3,7 +3,7 @@
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from .sensor import PlateSpec
+from .sensors.spec import PlateSpec
 
 
 def project(

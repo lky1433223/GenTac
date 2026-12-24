@@ -6,9 +6,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .photometry import optical_delta
-from .presets import camera_for, get_sensor
 from .refraction import rays
+from .sensors.presets import RENDERERS, camera_for, get_sensor
 from .tactile_camera import render_tactile
 
 
@@ -102,25 +101,21 @@ def compare_spheres(
         bg = bg[..., ::-1]
         frames = frames[..., ::-1]
     h, w = bg.shape[:2]
-    physical = renderer in ("raster", "pathtrace")
-    if physical:
-        simulated = _sphere_images(
-            profile,
-            renderer,
-            (h, w),
-            centers,
-            radii,
-            radius_mm / 1000,
-            pitch_mm / 1000,
-            spp,
-        )
-        baseline = next(simulated)
-    elif renderer == "legacy" and spp is None:
-        baseline = bg
-    else:
+    if renderer not in RENDERERS:
         raise ValueError(
-            "Choose raster, pathtrace or legacy. Only pathtrace accepts spp."
+            f"Unknown renderer {renderer!r}, choose from {', '.join(RENDERERS)}"
         )
+    simulated = _sphere_images(
+        profile,
+        renderer,
+        (h, w),
+        centers,
+        radii,
+        radius_mm / 1000,
+        pitch_mm / 1000,
+        spp,
+    )
+    baseline = next(simulated)
     records = []
     preview = Image.new("RGB", (3 * 240, 34 + min(3, len(frames)) * 240), "#111923")
     draw = ImageDraw.Draw(preview)
@@ -136,16 +131,8 @@ def compare_spheres(
         x, y = x[inside], y[inside]
         if len(x) < 3:
             raise ValueError("Contact disk has too few pixels")
-        if physical:
-            pred = next(simulated)
-            predicted = pred[y, x]
-        else:
-            nx, ny = (x - cx) * pitch_mm / radius_mm, (y - cy) * pitch_mm / radius_mm
-            n = np.column_stack((nx, ny, -np.sqrt(1 - nx * nx - ny * ny)))
-            xy = np.column_stack(((x + 0.5) / w, (y + 0.5) / h))
-            predicted = np.clip(bg[y, x] + optical_delta(profile, xy, n), 0, 255)
-            pred = bg.copy()
-            pred[y, x] = predicted
+        pred = next(simulated)
+        predicted = pred[y, x]
         actual = frames[i, y, x].astype(float)
         err = np.abs(actual - predicted)
         delta = actual - bg[y, x]
@@ -189,9 +176,7 @@ def compare_spheres(
         "spp": camera_for(profile, renderer, spp=spp).spp
         if renderer == "pathtrace"
         else None,
-        "method": "Simulated ideal spherical cap and simulated flat field, annotated disk only, no mechanics or markers"
-        if physical
-        else "Ideal sphere normals, recorded flat field, annotated disk only, no mechanics or marker synthesis",
+        "method": "Simulated ideal spherical cap and simulated flat field, annotated disk only, no mechanics or markers",
         "mean": averages,
         "frames": records,
     }, preview

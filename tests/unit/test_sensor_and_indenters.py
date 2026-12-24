@@ -7,16 +7,32 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gentac import presets
-from gentac.indenters import PRIMITIVES, TOOLS, UNIVTAC, lower_samples, tool_mesh
-from gentac.markers import contact_face_mask
-from gentac.presets import SENSORS, camera_for, get_sensor
-from gentac.sensor import (
+from gentac.sensors import (
+    MINI_GEL,
+    MINI_HOUSING,
+    MINI_MARKERS,
+    SENSORS,
     ContactPatch,
+    GelSightMiniSensor,
+    GelSpec,
+    GF225Sensor,
+    HousingSpec,
+    LabWhiteSensor,
+    MarkerGrid,
     PlateSpec,
+    SensorRegistry,
+    TactileSensor,
+    XenseN1Sensor,
+    XensePhotonSensor,
+    camera_for,
+    contact_face_mask,
+    get_sensor,
+    get_sensor_model,
     make_gel_mesh,
     make_tapered_housing,
+    presets,
 )
+from gentac.stage.indenter import PRIMITIVES, TOOLS, UNIVTAC, lower_samples, tool_mesh
 from gentac.tactile_camera import CameraSpec
 
 ALL_SENSORS = ("gelsight_mini", "gf225", "xense_n1", "xense_photon", "lab_white")
@@ -56,7 +72,10 @@ def test_sensor_and_raster_camera_load_from_arbitrary_cwd(
 
     # Reload the sensor's optics JSON from the package directory while CWD is tmp_path
     # to guard against CWD-relative asset resolution regressions (e.g. lab_white.png).
-    optics_json = Path(presets.__file__).with_name("optics") / f"{sensor_name}.json"
+    optics_json = (
+        Path(presets.__file__).resolve().parents[1] / "optics" / f"{sensor_name}.json"
+    )
+    assert get_sensor_model(sensor_name).optics_path == optics_json
     reloaded = CameraSpec.from_json(optics_json, plate=spec.plate)
     assert reloaded.profile == "raster"
     assert reloaded.plate == spec.plate
@@ -321,3 +340,74 @@ def test_primitive_indenters_are_not_mesh_indenters(shape: str) -> None:
     """Native primitive shapes (sphere, box, cylinder) are rejected by tool_mesh."""
     with pytest.raises(ValueError, match="Unknown mesh indenter"):
         tool_mesh(shape, radius=0.004)
+
+
+# ---------------------------------------------------------------------------
+# U1.6: TactileSensor OOP hierarchy and SensorRegistry
+# ---------------------------------------------------------------------------
+
+EXPECTED_SENSOR_CLASSES: dict[str, type[TactileSensor]] = {
+    "gelsight_mini": GelSightMiniSensor,
+    "gf225": GF225Sensor,
+    "xense_n1": XenseN1Sensor,
+    "xense_photon": XensePhotonSensor,
+    "lab_white": LabWhiteSensor,
+}
+
+
+@pytest.mark.parametrize(
+    ("sensor_name", "expected_cls"), EXPECTED_SENSOR_CLASSES.items()
+)
+def test_tactile_sensor_models_and_registry(
+    sensor_name: str,
+    expected_cls: type[TactileSensor],
+) -> None:
+    """get_sensor_model returns the expected TactileSensor subclass matching get_sensor."""
+    model = get_sensor_model(sensor_name)
+    assert isinstance(model, TactileSensor)
+    assert isinstance(model, expected_cls)
+    assert model.name == sensor_name
+    assert model.optics_path.is_file()
+
+    spec = get_sensor(sensor_name)
+    assert model.to_spec() == spec
+    assert model.gel == spec.gel
+    assert model.housing == spec.housing
+    assert model.markers == spec.markers
+    assert model.plate == spec.plate
+    assert model.build_camera("raster") == camera_for(model, "raster")
+    assert camera_for(model, "raster") == camera_for(sensor_name, "raster")
+
+
+def test_sensor_registry_custom_subclass_and_validation() -> None:
+    """SensorRegistry registers custom TactileSensor subclasses and rejects duplicates."""
+    registry = SensorRegistry()
+
+    class CustomTestSensor(TactileSensor):
+        name = "custom_test"
+        optics_file = "gelsight_mini.json"
+
+        def build_gel(self) -> GelSpec:
+            return MINI_GEL
+
+        def build_housing(self) -> HousingSpec:
+            return MINI_HOUSING
+
+        def build_markers(self) -> MarkerGrid:
+            return MINI_MARKERS
+
+    registry.register(CustomTestSensor)
+    assert "custom_test" in registry
+    assert len(registry) == 1
+    assert registry.names() == ("custom_test",)
+    assert isinstance(registry.get_model("custom_test"), CustomTestSensor)
+    assert registry.get_spec("custom_test").name == "custom_test"
+
+    class DuplicateSensor(CustomTestSensor):
+        pass
+
+    with pytest.raises(ValueError, match="already registered"):
+        registry.register(DuplicateSensor)
+
+    with pytest.raises(ValueError, match="Unknown sensor"):
+        get_sensor_model("nonexistent_sensor")

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from gentac import media, optical_export
+from gentac import optical_export
 from gentac.benchmark import environment as bench_env
 from gentac.benchmark import tasks as bench_tasks
 from gentac.benchmark.utils.transforms import (
@@ -20,9 +20,10 @@ from gentac.benchmark.utils.transforms import (
     get_place_pose,
     get_product_vector,
 )
-from gentac.physics_views import HEIGHT, WIDTH, PhysicsViews
-from gentac.presets import get_sensor
-from gentac.recording import Recording, read_json, write_json
+from gentac.io.recording import Recording, read_json, write_json
+from gentac.sensors.presets import get_sensor
+from gentac.viz import media
+from gentac.viz.physics_views import HEIGHT, WIDTH, PhysicsViews
 from tests.unit.test_experiment_and_recording import _make_v2_grasp, _make_v2_press
 
 

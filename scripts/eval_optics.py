@@ -6,22 +6,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from gentac.optical_comparison import compare_spheres
-from gentac.photometry import PROFILES
+from gentac.sensors.presets import RENDERERS, SENSORS
 
 
 def main() -> None:
     """Write contact-region error metrics and a side-by-side preview."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    parser.add_argument("--sensor", choices=PROFILES, required=True)
+    parser.add_argument("--sensor", choices=SENSORS, required=True)
     parser.add_argument("--radius-mm", type=float, required=True)
     parser.add_argument("--pitch-mm", type=float, required=True)
     parser.add_argument("--order", choices=("rgb", "bgr"), required=True)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--overwrite", action="store_true")
-    parser.add_argument(
-        "--renderer", choices=("raster", "pathtrace", "legacy"), default="raster"
-    )
+    parser.add_argument("--renderer", choices=RENDERERS, default="raster")
     parser.add_argument("--spp", type=int)
     args = parser.parse_args()
     output = args.out or Path(__file__).resolve().parents[1] / "output" / datetime.now(

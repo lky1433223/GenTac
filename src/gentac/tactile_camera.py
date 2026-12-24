@@ -15,12 +15,11 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from .imager import distort, inverse_grid, readout, resample
-from .markers import contact_face_mask
-from .photometry import PROFILES, REVISION, background, optical_delta
-from .progress import progress
+from .io.progress import progress
 from .raster import rasterize
 from .refraction import project, rays
-from .sensor import PlateSpec
+from .sensors.markers import contact_face_mask
+from .sensors.spec import PlateSpec
 from .transport import direct_light, trace
 
 Vector3 = tuple[float, float, float]
@@ -199,7 +198,7 @@ class CameraSpec:
             raise ValueError("Tactile camera image size must use positive integers")
         object.__setattr__(self, "width_px", int(self.width_px))
         object.__setattr__(self, "height_px", int(self.height_px))
-        if self.profile not in ("analytic", "raster", "pathtrace", *PROFILES):
+        if self.profile not in ("analytic", "raster", "pathtrace"):
             raise ValueError(f"Unknown camera profile {self.profile!r}")
         if self.focal_length_px is not None and (
             not np.isfinite(self.focal_length_px) or self.focal_length_px <= 0
@@ -310,8 +309,6 @@ class CameraSpec:
             object.__setattr__(self, name, _rgb(getattr(self, name), name))
         if not all(isinstance(led, Led) for led in self.leds):
             raise ValueError("Invalid near-field LED")
-        if self.leds and self.profile in PROFILES:
-            raise ValueError("Calibrated profiles cannot have explicit LEDs")
         object.__setattr__(self, "leds", tuple(self.leds))
         lights = tuple(self.lights)
         if not all(isinstance(light, DirectionalLight) for light in lights):
@@ -391,13 +388,6 @@ class CameraSpec:
                 raise ValueError(
                     "Directional/ambient/Phong settings require analytic optics"
                 )
-            if settings.get("profile") in PROFILES:
-                if {"leds", "diffuse_rgb"} & settings.keys():
-                    raise ValueError(
-                        "Calibrated optics cannot take lighting parameters"
-                    )
-                settings["leds"] = []
-                settings.update(plate=None, edge_lights=(), mirror_y=False)
             if settings.get("profile") == "analytic":
                 settings.update(plate=None, edge_lights=(), mirror_y=False)
             if "lights" in settings:
@@ -670,12 +660,6 @@ def prepare_tactile(
             axis=-1,
         )
     )
-    flat = (
-        None
-        if camera.profile not in PROFILES
-        else background(camera.profile, width, height)
-    )
-    pixels = np.stack((px / width, py / height), axis=-1)
 
     gpu = None
     if device == "cuda":
@@ -781,60 +765,54 @@ def prepare_tactile(
                         material_span,
                     )[valid]
                 shaded = shaded * camera.exposure
-            # 非物理成像模式：按表面法线和预设光照/平场响应生成简化图像。
+            # 非物理成像模式：按表面法线和预设光照生成简化图像。
             else:
                 smooth = np.stack(
                     [interpolate(n / z) for n in surface_normals.T], axis=-1
                 )
                 smooth = _unit_vectors(smooth[valid])
-                if flat is not None:
-                    change = optical_delta(camera.profile, pixels[valid], smooth)
-                    shading = (flat[valid] + change) / 255.0
-                else:
-                    diffuse = np.clip(smooth @ directions.T, 0, 1)
-                    shading = (
-                        camera.ambient_rgb + (diffuse @ light_rgb) * camera.diffuse_rgb
-                    )
-                    if any(camera.specular_rgb):
-                        specular = np.zeros_like(diffuse)
-                        view = view_vectors[valid]
-                        for index, direction in enumerate(directions):
-                            halfway = _unit_vectors(view + direction)
-                            alignment = np.einsum("ij,ij->i", smooth, halfway)
-                            specular[:, index] = np.where(
-                                diffuse[:, index] > 0,
-                                np.clip(alignment, 0, 1) ** camera.shininess,
-                                0,
-                            )
-                        shading += (specular @ light_rgb) * camera.specular_rgb
-                    if camera.leds:
-                        view = view_vectors[valid]
-                        # Back-project the visible point using axial depth rather than
-                        # range along the ray. Lights stay in the sensor frame.
-                        xyz = view * (depth[valid] / view[:, 2])[:, None]
-                        xyz[:, 2] += camera_z
-                        for led in camera.leds:
-                            ray = np.asarray(led.position_m) - xyz
-                            range2 = np.einsum("ij,ij->i", ray, ray)
-                            light = _unit_vectors(ray)
-                            cosine = -(light @ led.axis)
-                            flux = np.where(
-                                cosine > 0, np.maximum(cosine, 0) ** led.order, 0
-                            )
-                            flux *= 0.01**2 / np.maximum(range2, 1e-12)
-                            incident = np.maximum(
-                                0, np.einsum("ij,ij->i", smooth, light)
-                            )
-                            half = _unit_vectors(view + light)
-                            highlight = (
-                                np.maximum(0, np.einsum("ij,ij->i", smooth, half))
-                                ** camera.shininess
-                            )
-                            brdf = (
-                                camera.diffuse_rgb
-                                + highlight[:, None] * camera.specular_rgb
-                            )
-                            shading += (flux * incident)[:, None] * led.rgb * brdf
+                diffuse = np.clip(smooth @ directions.T, 0, 1)
+                shading = (
+                    camera.ambient_rgb + (diffuse @ light_rgb) * camera.diffuse_rgb
+                )
+                if any(camera.specular_rgb):
+                    specular = np.zeros_like(diffuse)
+                    view = view_vectors[valid]
+                    for index, direction in enumerate(directions):
+                        halfway = _unit_vectors(view + direction)
+                        alignment = np.einsum("ij,ij->i", smooth, halfway)
+                        specular[:, index] = np.where(
+                            diffuse[:, index] > 0,
+                            np.clip(alignment, 0, 1) ** camera.shininess,
+                            0,
+                        )
+                    shading += (specular @ light_rgb) * camera.specular_rgb
+                if camera.leds:
+                    view = view_vectors[valid]
+                    # Back-project the visible point using axial depth rather than
+                    # range along the ray. Lights stay in the sensor frame.
+                    xyz = view * (depth[valid] / view[:, 2])[:, None]
+                    xyz[:, 2] += camera_z
+                    for led in camera.leds:
+                        ray = np.asarray(led.position_m) - xyz
+                        range2 = np.einsum("ij,ij->i", ray, ray)
+                        light = _unit_vectors(ray)
+                        cosine = -(light @ led.axis)
+                        flux = np.where(
+                            cosine > 0, np.maximum(cosine, 0) ** led.order, 0
+                        )
+                        flux *= 0.01**2 / np.maximum(range2, 1e-12)
+                        incident = np.maximum(0, np.einsum("ij,ij->i", smooth, light))
+                        half = _unit_vectors(view + light)
+                        highlight = (
+                            np.maximum(0, np.einsum("ij,ij->i", smooth, half))
+                            ** camera.shininess
+                        )
+                        brdf = (
+                            camera.diffuse_rgb
+                            + highlight[:, None] * camera.specular_rgb
+                        )
+                        shading += (flux * incident)[:, None] * led.rgb * brdf
                 uv = (
                     np.stack(
                         [interpolate(coord / z)[valid] for coord in material_uv.T],
@@ -895,16 +873,6 @@ def prepare_tactile(
         if physical:
             for unused in ("ambient_rgb", "specular_rgb", "shininess", "lights"):
                 settings.pop(unused)
-        if flat is not None:
-            for unused in (
-                "ambient_rgb",
-                "diffuse_rgb",
-                "specular_rgb",
-                "shininess",
-                "lights",
-                "leds",
-            ):
-                settings.pop(unused)
         settings["texture_path"] = (
             str(camera.texture_path) if camera.texture_path else None
         )
@@ -930,11 +898,8 @@ def prepare_tactile(
                 if camera.profile == "pathtrace"
                 else "refractive raster, direct cosine LEDs, shadow rays and GGX"
                 if physical
-                else "pinhole, textured Lambertian diffuse and Blinn-Phong specular"
-                if flat is None
-                else f"pinhole, {camera.profile} flat field and position-dependent normal response",
+                else "pinhole, textured Lambertian diffuse and Blinn-Phong specular",
                 "profile": camera.profile,
-                "calibration_revision": REVISION if flat is not None else None,
                 "image_size_px": [width, height],
                 "focal_length_px": float(focal),
                 "principal_point_px": principal.tolist(),

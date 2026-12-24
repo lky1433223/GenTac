@@ -7,7 +7,7 @@ import numpy as np
 import trimesh
 from PIL import Image
 
-from ..recording import ROOT, read_json
+from ..io.recording import ROOT, read_json
 
 ASSETS = ROOT / "assets" / "univtac"
 MANIFEST = read_json(ASSETS / "manifest.json")

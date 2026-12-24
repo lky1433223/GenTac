@@ -9,12 +9,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .bench import STEP_S, configure_slides, surface_overlap, validate_bench
-from .contact import contact_metadata, contact_readings
 from .indentation import BACKENDS, DEFAULT_HYDROELASTIC_MODULUS_PA, _save_run
-from .indenters import PRIMITIVES, tool_mesh
-from .markers import bind_markers, bind_surface_markers, contact_face_mask
-from .presets import camera_for, get_sensor
-from .sensor import ContactPatch
+from .sensors.markers import bind_markers, bind_surface_markers, contact_face_mask
+from .sensors.presets import camera_for, get_sensor
+from .sensors.readings import contact_metadata, contact_readings
+from .sensors.spec import ContactPatch
+from .stage.indenter import PRIMITIVES, tool_mesh
 from .tactile_camera import prepare_tactile
 
 

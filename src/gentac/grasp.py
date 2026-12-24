@@ -10,13 +10,14 @@ import genesis as gs
 import numpy as np
 
 from .bench import STEP_S, _smooth_ramp, build_scene
-from .contact import contact_metadata, contact_series
 from .indentation import _save_run
-from .markers import bind_markers, bind_surface_markers
-from .presets import get_sensor
-from .progress import progress
+from .io.progress import progress
 from .sap import SAP_ITERATIONS, SUBSTEPS
-from .sensor import ContactPatch, make_gel_mesh
+from .sensors.geometry import make_gel_mesh
+from .sensors.markers import bind_markers, bind_surface_markers
+from .sensors.presets import get_sensor
+from .sensors.readings import contact_metadata, contact_series
+from .sensors.spec import ContactPatch
 from .tactile_camera import CameraSpec
 
 _ROBOT_ASSET = "xml/franka_emika_panda/panda_no_tendon.xml"

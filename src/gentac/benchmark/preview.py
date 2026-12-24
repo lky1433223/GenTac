@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ..bench import STEP_S
-from ..media import encode
+from ..viz.media import encode
 from ._base_task import BaseTask
 
 
