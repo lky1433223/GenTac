@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
-from typing import ClassVar, TypeVar
+from typing import ClassVar
 
 from ..tactile_camera import CameraSpec
 from .spec import (
@@ -29,8 +29,6 @@ _SOURCE = (
 
 RENDERERS: tuple[str, ...] = ("raster", "pathtrace")
 
-T = TypeVar("T", bound="TactileSensor")
-
 
 @dataclass(frozen=True)
 class SensorSpec:
@@ -49,10 +47,7 @@ class SensorSpec:
 
     def __post_init__(self) -> None:
         """Keep the mechanical stack and both physical renderers in agreement."""
-        if (
-            self.camera.profile in RENDERERS
-            and self.camera.plate != self.housing.plate
-        ):
+        if self.camera.profile in RENDERERS and self.camera.plate != self.housing.plate:
             raise ValueError("Sensor housing and optics must share the support plate")
 
     @property
@@ -185,7 +180,7 @@ class SensorRegistry:
         self._instances: dict[str, TactileSensor] = {}
         self._specs: dict[str, SensorSpec] = {}
 
-    def register(self, cls: type[T]) -> type[T]:
+    def register[T: TactileSensor](self, cls: type[T]) -> type[T]:
         """Register a ``TactileSensor`` subclass under its declared ``name``."""
         if not isinstance(cls, type) or not issubclass(cls, TactileSensor):
             raise TypeError(f"{cls!r} must be a TactileSensor subclass")
@@ -235,7 +230,7 @@ _REGISTRY = SensorRegistry()
 SENSORS: tuple[str, ...] = ()
 
 
-def register_sensor(cls: type[T]) -> type[T]:
+def register_sensor[T: TactileSensor](cls: type[T]) -> type[T]:
     """Class decorator registering a ``TactileSensor`` subclass globally."""
     global SENSORS
     registered = _REGISTRY.register(cls)
