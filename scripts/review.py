@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from gentac.experiment import mapping, read_yaml
+from gentac.io.config import mapping, read_yaml
 from gentac.io.recording import destination
 from gentac.viz.dashboard import LAYOUTS, combine_videos, review
 from gentac.viz.physics_views import PHYSICS_VIEWS

@@ -25,6 +25,8 @@ def _run_task(root: Path, task: str, options: dict[str, object]) -> dict:
         str(options["sensor"]),
         "--planner",
         str(options["planner"]),
+        "--contact",
+        str(options["contact"]),
         "--device",
         str(options["device"]),
         "--seed",
@@ -86,7 +88,12 @@ def main() -> None:
     parser.add_argument("--jobs", type=int, default=2, help="Maximum parallel tasks.")
     parser.add_argument("--sensor", choices=("rigid", *SENSORS), default="rigid")
     parser.add_argument("--planner", choices=("genesis", "curobo"), default="genesis")
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--contact", choices=("default", "ipc"), default="default")
+    parser.add_argument(
+        "--device",
+        choices=("cpu", "cuda"),
+        help="Defaults to CUDA for IPC, CPU otherwise.",
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--episodes", type=int, default=1)
     parser.add_argument("--max-attempts", type=int)
@@ -99,6 +106,15 @@ def main() -> None:
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.device is None:
+        args.device = "cuda" if args.contact == "ipc" else "cpu"
+    if args.contact == "ipc":
+        from gentac.backends import require_ipc
+
+        try:
+            require_ipc(args.device)
+        except (RuntimeError, ValueError) as error:
+            parser.error(str(error))
 
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -122,6 +138,7 @@ def main() -> None:
     options = {
         "sensor": args.sensor,
         "planner": args.planner,
+        "contact": args.contact,
         "device": args.device,
         "seed": args.seed,
         "episodes": args.episodes,
@@ -161,7 +178,7 @@ def main() -> None:
     lines = [
         "# Parallel UniVTAC expert runs",
         "",
-        f"Sensor: {args.sensor} · planner: {args.planner} · device: {args.device}",
+        f"Sensor: {args.sensor} · planner: {args.planner} · device: {args.device} · contact: {args.contact}",
         f"Seed starts at {args.seed} · requested successes per task: {args.episodes}",
         "",
         "| Task | Successful | Exit | Output | Log |",

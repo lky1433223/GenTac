@@ -19,7 +19,7 @@ from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 from mpl_toolkits.mplot3d.axes3d import Axes3D
 from PIL import Image
 
-from ..raster import rasterize
+from ..rendering.shadow import rasterize
 from ..sensors.markers import contact_face_mask
 
 

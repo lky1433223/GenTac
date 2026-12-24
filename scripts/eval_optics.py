@@ -5,7 +5,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from gentac.optical_comparison import compare_spheres
+from gentac.rendering.evaluation import compare_spheres
 from gentac.sensors.presets import RENDERERS, SENSORS
 
 

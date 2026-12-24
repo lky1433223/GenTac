@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from gentac.io.recording import destination
-from gentac.speckle import speckle_texture
+from gentac.rendering.imager import speckle_texture
 
 
 def main() -> None:

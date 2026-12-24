@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from gentac.rendering.camera import CameraSpec
 from gentac.sensors import (
     MINI_GEL,
     MINI_HOUSING,
@@ -33,7 +34,6 @@ from gentac.sensors import (
     presets,
 )
 from gentac.stage.indenter import PRIMITIVES, TOOLS, UNIVTAC, lower_samples, tool_mesh
-from gentac.tactile_camera import CameraSpec
 
 ALL_SENSORS = ("gelsight_mini", "gf225", "xense_n1", "xense_photon", "lab_white")
 PLATE_SENSORS = ("gelsight_mini", "gf225", "xense_photon", "lab_white")

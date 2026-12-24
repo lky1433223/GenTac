@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from gentac.tactile_camera import render_tactile
+from gentac.rendering.base import render_tactile
 from tests.conftest import build_synthetic_indentation, make_lowres_camera
 
 EXPECTED_OUTPUT_KEYS = {

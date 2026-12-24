@@ -9,7 +9,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from ..tactile_camera import CameraSpec
+from ..rendering.camera import CameraSpec
 from .spec import (
     MINI_GEL,
     MINI_HOUSING,

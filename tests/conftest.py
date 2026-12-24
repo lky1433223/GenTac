@@ -16,11 +16,11 @@ import numpy as np
 import pytest
 
 from gentac.io.recording import SIDES, package, write_json
+from gentac.rendering.camera import CameraSpec
 from gentac.sensors.geometry import make_gel_mesh
 from gentac.sensors.markers import bind_surface_markers, contact_face_mask
 from gentac.sensors.presets import SensorSpec, camera_for, get_sensor
 from gentac.sensors.readings import contact_metadata, contact_series
-from gentac.tactile_camera import CameraSpec
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

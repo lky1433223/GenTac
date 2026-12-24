@@ -1,18 +1,48 @@
-"""UniVTAC expert execution, visualization and demonstration collection."""
+"""Benchmark suites, shared Genesis environment, and expert execution."""
+
+from __future__ import annotations
 
 from contextlib import nullcontext
 from pathlib import Path
 
 import genesis as gs
 
-from ..bench import STEP_S
+from ..backends import benchmark_backend, require_ipc
 from ..io.recording import staged, write_json
-from .environment import Environment
-from .expert import Expert
-from .planning import PlanningError
-from .tasks import TASKS, sample
+from ..robot import PlanningError
+from ..sim.stage_rig import STEP_S
+from .core import task as _task
+from .core.env import Environment
+from .core.task import (
+    BaseTask,
+    BaseTaskCfg,
+    BenchmarkSuite,
+    SuiteRegistry,
+    get_suite,
+    register_suite,
+)
+from .openvitac import OpenViTacSuite
+from .univtac import TASKS, Expert, UniVTACSuite, sample
 
-__all__ = ["TASKS", "Environment", "Expert", "collect", "run_expert", "sample"]
+SUITES: tuple[str, ...] = _task.SUITES
+
+__all__ = [
+    "SUITES",
+    "TASKS",
+    "BaseTask",
+    "BaseTaskCfg",
+    "BenchmarkSuite",
+    "Environment",
+    "Expert",
+    "OpenViTacSuite",
+    "SuiteRegistry",
+    "UniVTACSuite",
+    "collect",
+    "get_suite",
+    "register_suite",
+    "run_expert",
+    "sample",
+]
 
 
 def run_expert(
@@ -30,7 +60,8 @@ def run_expert(
     cameras: bool = False,
     keep_failed: bool = False,
     overwrite: bool = False,
-    device: str = "cpu",
+    device: str | None = None,
+    contact: str = "default",
 ) -> dict:
     """Run one preview or collect demonstrations through the same environment."""
     video = not viewer and not record
@@ -42,8 +73,13 @@ def run_expert(
         raise ValueError(
             "Require 0 < episodes <= max_attempts, a positive stride and a nonnegative seed"
         )
+    backend = benchmark_backend(sensor, contact)
+    if device is None:
+        device = "cuda" if contact == "ipc" else "cpu"
     if task not in TASKS or device not in ("cpu", "cuda"):
         raise ValueError("Unknown benchmark task or device")
+    if contact == "ipc":
+        require_ipc(device)
     if planner not in ("genesis", "curobo"):
         raise ValueError("Choose genesis or curobo")
     if planner == "curobo":
@@ -67,7 +103,7 @@ def run_expert(
         "task": task,
         "sensor": sensor,
         "planner": planner,
-        "backend": "genesis-rigid" if sensor == "rigid" else "genesis-fem-sap",
+        "backend": backend,
         "device": device,
         "requested": episodes,
         "successful": 0,
@@ -79,7 +115,7 @@ def run_expert(
             gs.utils.misc.set_random_seed(index % (2**32))
             print(f"{task} seed={index}", flush=True)
             initial = sample(task, index)
-            entry = {"seed": index, "success": False}
+            entry: dict = {"seed": index, "success": False}
             try:
                 with Environment(
                     initial,
@@ -90,6 +126,7 @@ def run_expert(
                     viewer=viewer,
                     video=video,
                     record=record,
+                    contact=contact,
                 ) as env:
                     entry = _attempt(env, index)
                     if viewer and not record:
@@ -126,7 +163,7 @@ def run_expert(
 
 
 def _attempt(env: Environment, seed: int) -> dict:
-    entry = {"seed": seed, "success": False}
+    entry: dict = {"seed": seed, "success": False}
     try:
         env.task.reset()
         entry["success"] = env.task.play_once()
@@ -142,6 +179,7 @@ def _attempt(env: Environment, seed: int) -> dict:
 
 
 def _save_video(env: Environment, folder: Path, entry: dict, report: dict) -> None:
+    assert env.preview is not None
     env.preview.capture(env.elapsed, "end")
     env.preview.save(folder / "preview.mp4")
     report.update(

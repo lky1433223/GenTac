@@ -23,6 +23,7 @@ from .fem_ipc import (
     FemIpcBackend,
     FemIpcConfig,
     GenTacIPCCoupler,
+    benchmark_backend,
     require_ipc,
 )
 from .fem_sap import FemSapBackend, FemSapConfig
@@ -65,6 +66,7 @@ __all__ = [
     "Pose3D",
     "RigidRole",
     "WorkspaceBounds",
+    "benchmark_backend",
     "bind_gel",
     "create_backend",
     "install_contact_recorder",

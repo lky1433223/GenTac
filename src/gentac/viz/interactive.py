@@ -8,8 +8,8 @@ from time import perf_counter
 
 import numpy as np
 
-from ..online import BenchEnv, Observation
 from ..sensors.presets import get_sensor
+from ..sim.bench_env import BenchEnv, Observation
 
 _DIRECTIONS = {
     "a": (-1, 0, 0),

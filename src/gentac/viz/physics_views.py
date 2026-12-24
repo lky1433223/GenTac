@@ -12,7 +12,7 @@ import trimesh
 from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial.transform import Rotation
 
-from ..raster import rasterize
+from ..rendering.shadow import rasterize
 from ..sensors.geometry import make_tapered_housing
 
 View = Literal["perspective", "top", "side", "section"]

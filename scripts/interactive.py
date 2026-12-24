@@ -4,9 +4,9 @@ import argparse
 from datetime import UTC, datetime
 from pathlib import Path
 
-from gentac.bench import SHAPES
-from gentac.indentation import BACKENDS
+from gentac.backends import BACKENDS
 from gentac.sensors.presets import SENSORS
+from gentac.sim.stage_rig import SHAPES
 from gentac.viz.interactive import Session, run_interactive
 
 

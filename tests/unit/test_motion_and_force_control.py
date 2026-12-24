@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gentac.bench import STEP_S
-from gentac.experiment import mapping, read_yaml, resolve
+from gentac.io.config import mapping, read_yaml, resolve
+from gentac.sim.stage_rig import STEP_S
 from gentac.stage.force_control import HOLD, ForceControl, HoldCriteria, summarize_loads
 from gentac.stage.motion import compile_motion
 

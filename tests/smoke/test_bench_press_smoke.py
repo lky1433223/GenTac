@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import yaml
 
-from gentac.experiment import resolve, simulate
+from gentac.io.config import resolve, simulate
 from gentac.io.recording import Recording
 from gentac.sensors.markers import contact_face_mask
 

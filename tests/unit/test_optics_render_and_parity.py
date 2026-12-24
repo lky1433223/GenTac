@@ -9,22 +9,23 @@ import pytest
 import torch
 from scipy.ndimage import gaussian_filter1d
 
-from gentac.plate_optics import edge_emitters, edge_samples
-from gentac.raster import rasterize as np_rasterize
-from gentac.refraction import project, rays
+from gentac.rendering.base import prepare_tactile, render_tactile
+from gentac.rendering.camera import CameraSpec
+from gentac.rendering.cpu_raster import _refracted_samples
+from gentac.rendering.refraction import edge_emitters, edge_samples, project, rays
+from gentac.rendering.shadow import boundary_topology, visible_from_led
+from gentac.rendering.shadow import rasterize as np_rasterize
+from gentac.rendering.torch_raster import (
+    _blur,
+    _plate_light,
+    _project,
+    _rays,
+    _samples,
+)
+from gentac.rendering.torch_raster import rasterize as th_rasterize
+from gentac.rendering.torch_raster import visibility as th_visibility
 from gentac.sensors.markers import contact_face_mask
 from gentac.sensors.presets import camera_for, get_sensor
-from gentac.shadow import boundary_topology, visible_from_led
-from gentac.tactile_camera import (
-    CameraSpec,
-    _refracted_samples,
-    prepare_tactile,
-    render_tactile,
-)
-from gentac.torch_light import _plate_light
-from gentac.torch_raster import _blur, _project, _rays, _samples
-from gentac.torch_visibility import rasterize as th_rasterize
-from gentac.torch_visibility import visibility as th_visibility
 from tests.conftest import build_synthetic_indentation
 
 ALL_SENSORS = ("gelsight_mini", "gf225", "xense_n1", "xense_photon", "lab_white")

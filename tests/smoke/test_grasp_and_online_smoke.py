@@ -7,10 +7,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gentac import experiment
-from gentac.bench import STEP_S
+from gentac.io import config as experiment
 from gentac.io.recording import SIDES, Recording
-from gentac.online import BenchEnv, Observation
+from gentac.sim.bench_env import BenchEnv, Observation
+from gentac.sim.stage_rig import STEP_S
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

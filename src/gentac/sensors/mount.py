@@ -85,7 +85,7 @@ class FixedBenchMount(MountTarget):
 
     def prepare(self, scene: Any, spec: SensorSpec, scratch_dir: Path) -> Any:
         """Add the stationary housing and optional support plate to ``scene``."""
-        from ..bench import add_backing
+        from ..sim.stage_rig import add_backing
 
         body, size, center = add_backing(
             scene, spec.gel, self.housing, scratch_dir, self.capture_camera

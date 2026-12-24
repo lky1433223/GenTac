@@ -8,8 +8,8 @@ from pathlib import Path
 
 from _cli import parser
 
-from gentac.batch import Case, Command, run_batch
-from gentac.experiment import read_yaml, resolve
+from gentac.io.batch import Case, Command, run_batch
+from gentac.io.config import read_yaml, resolve
 from gentac.io.recording import ROOT, destination
 
 # 每项只保留想跑的值。单项元组也要保留末尾逗号，例如 ("sphere",)。

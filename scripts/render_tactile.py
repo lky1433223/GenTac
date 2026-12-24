@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from gentac.optical_export import render
+from gentac.rendering.export import render
 from gentac.sensors.presets import RENDERERS
 
 
@@ -14,7 +14,7 @@ def main() -> None:
     p.add_argument("--renderer", choices=RENDERERS)
     p.add_argument(
         "--device",
-        choices=("cpu", "cuda"),
+        choices=("cpu", "cuda", "mps"),
         default="cpu",
         help="Raster rendering device (default: cpu)",
     )

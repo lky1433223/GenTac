@@ -10,17 +10,28 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from gentac import optical_export
-from gentac.benchmark import environment as bench_env
-from gentac.benchmark import tasks as bench_tasks
-from gentac.benchmark.utils.transforms import (
+from gentac.benchmark import SUITES, get_suite
+from gentac.benchmark.core import env as bench_env
+from gentac.benchmark.core.transforms import (
     Pose,
     construct_grasp_pose,
     get_align_matrix,
     get_place_pose,
     get_product_vector,
 )
+from gentac.benchmark.openvitac import (
+    OPENVITAC_EMBODIMENTS,
+    OPENVITAC_TASKS,
+    TASK_CATEGORIES,
+    EpisodeExporter,
+    OpenViTacHdf5Exporter,
+    OpenViTacSuite,
+)
+from gentac.benchmark.univtac import UniVTACSuite
+from gentac.benchmark.univtac import tasks as bench_tasks
 from gentac.io.recording import Recording, read_json, write_json
+from gentac.rendering import export as optical_export
+from gentac.robot import PandaParallelGripper, Robotiq2F85Gripper
 from gentac.sensors.presets import get_sensor
 from gentac.viz import media
 from gentac.viz.physics_views import HEIGHT, WIDTH, PhysicsViews
@@ -401,3 +412,64 @@ def test_benchmark_environment_constants_and_finger_offset() -> None:
                 g_off - bench_env._HAND_TO_FINGER_Z - spec.gel.size_m[1] / 2,
             ],
         )
+
+
+def test_benchmark_suites_univtac_and_openvitac(tmp_path: Path) -> None:
+    """Verify SUITES registry, UniVTACSuite.sample, and reserved OpenViTacSuite skeleton."""
+    assert set(SUITES) >= {"univtac", "openvitac"}
+
+    univtac = get_suite("univtac")
+    assert isinstance(univtac, UniVTACSuite)
+    assert univtac.name == "univtac"
+    assert univtac.tasks == bench_tasks.TASKS
+
+    sampled = univtac.sample("lift_can", seed=3)
+    direct = bench_tasks.sample("lift_can", seed=3)
+    assert sampled.name == "lift_can"
+    assert list(sampled.actors) == list(direct.actors)
+    np.testing.assert_allclose(sampled.grasp, direct.grasp)
+
+    with pytest.raises(ValueError, match="Unknown benchmark suite"):
+        get_suite("nonexistent_suite")
+
+    openvitac = get_suite("openvitac")
+    assert isinstance(openvitac, OpenViTacSuite)
+    assert openvitac.name == "openvitac"
+    assert set(TASK_CATEGORIES.keys()) == {
+        "property_perception",
+        "fragility_aware",
+        "contact_rich",
+        "precision_manipulation",
+    }
+    assert len(OPENVITAC_TASKS) == 10
+    assert len(set(OPENVITAC_TASKS)) == 10
+    assert openvitac.tasks == OPENVITAC_TASKS
+
+    assert set(OPENVITAC_EMBODIMENTS.keys()) == {
+        "franka_panda_gsmini",
+        "franka_panda_neote",
+        "franka_panda_xense",
+        "franka_robotiq_xense",
+    }
+    assert (
+        OPENVITAC_EMBODIMENTS["franka_panda_gsmini"].gripper_cls is PandaParallelGripper
+    )
+    assert (
+        OPENVITAC_EMBODIMENTS["franka_panda_neote"].gripper_cls is PandaParallelGripper
+    )
+    assert (
+        OPENVITAC_EMBODIMENTS["franka_panda_xense"].gripper_cls is PandaParallelGripper
+    )
+    assert (
+        OPENVITAC_EMBODIMENTS["franka_robotiq_xense"].gripper_cls is Robotiq2F85Gripper
+    )
+
+    with pytest.raises(ValueError, match="Unknown OpenViTac task"):
+        openvitac.sample("not_a_task", seed=0)
+    with pytest.raises(NotImplementedError, match="reserved"):
+        openvitac.sample(OPENVITAC_TASKS[0], seed=0)
+
+    exporter = OpenViTacHdf5Exporter()
+    assert isinstance(exporter, EpisodeExporter)
+    with pytest.raises(NotImplementedError, match="OpenViTacHdf5Exporter"):
+        exporter.export(tmp_path / "ep0.hdf5", {}, {})

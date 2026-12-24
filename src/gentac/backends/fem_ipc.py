@@ -38,6 +38,15 @@ IPC_PAD_ROTATION_STRENGTH = 10.0
 CONTACT_SOURCE = "libuipc normal and friction energy gradients on deformed vertices"
 
 
+def benchmark_backend(sensor: str, contact: str) -> str:
+    """Resolve the benchmark contact selector to its saved backend identifier."""
+    if contact == "ipc":
+        return "genesis-rigid-ipc" if sensor == "rigid" else "genesis-fem-ipc"
+    if contact != "default":
+        raise ValueError("Choose default or ipc contact")
+    return "genesis-rigid" if sensor == "rigid" else "genesis-fem-sap"
+
+
 def require_ipc(device: str) -> None:
     """Validate IPC's optional CUDA and ``pyuipc`` runtime before building a scene."""
     if device.strip().lower() != "cuda":
