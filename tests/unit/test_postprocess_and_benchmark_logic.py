@@ -28,6 +28,7 @@ from gentac.benchmark.openvitac import (
     OpenViTacSuite,
 )
 from gentac.benchmark.univtac import UniVTACSuite
+from gentac.benchmark.univtac import assets as univtac_assets
 from gentac.benchmark.univtac import tasks as bench_tasks
 from gentac.io.recording import Recording, read_json, write_json
 from gentac.rendering import export as optical_export
@@ -386,14 +387,14 @@ def test_benchmark_environment_constants_and_finger_offset() -> None:
         assert len(profile) == 4
         assert all(v > 0 for v in profile)
 
-    assert bench_env.SOCKETS == {
+    assert univtac_assets.SOCKETS == {
         "TestTubeBase",
         "TestTubeHoleSlot",
         "TestTubeSlot",
         "HDMISlot",
         "KeySlot",
     }
-    assert bench_env.BOTTLES == {"Bottle", "BottleLift"}
+    assert univtac_assets.BOTTLES == {"Bottle", "BottleLift"}
     assert bench_env.HOME.shape == (9,)
     assert bench_env.HOME[7] == pytest.approx(0.02)
     assert bench_env.HOME[8] == pytest.approx(0.02)
@@ -466,8 +467,9 @@ def test_benchmark_suites_univtac_and_openvitac(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Unknown OpenViTac task"):
         openvitac.sample("not_a_task", seed=0)
-    with pytest.raises(NotImplementedError, match="reserved"):
-        openvitac.sample(OPENVITAC_TASKS[0], seed=0)
+    ov_sampled = openvitac.sample(OPENVITAC_TASKS[0], seed=0)
+    assert ov_sampled.name == OPENVITAC_TASKS[0]
+    assert ov_sampled.seed == 0
 
     exporter = OpenViTacHdf5Exporter()
     assert isinstance(exporter, EpisodeExporter)

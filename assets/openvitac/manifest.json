@@ -1,0 +1,543 @@
+{
+  "collision": {
+    "empty_can_selection/basket_visual.usda": "collision/empty_can_selection/basket_visual.obj",
+    "empty_can_selection/fanta_can_tet.npz": "collision/empty_can_selection/fanta_can_tet.obj",
+    "empty_can_selection/fanta_can_visual.usda": "collision/empty_can_selection/fanta_can_visual.obj",
+    "empty_can_selection/pepsi_can_tet.npz": "collision/empty_can_selection/pepsi_can_tet.obj",
+    "empty_can_selection/pepsi_can_visual.usda": "collision/empty_can_selection/pepsi_can_visual.obj",
+    "gear_assembly/gear_pair_base.usd": "collision/gear_assembly/gear_pair_base.obj",
+    "gear_assembly/gear_pair_blue.usd": "collision/gear_assembly/gear_pair_blue.obj",
+    "gear_assembly/gear_pair_red.usd": "collision/gear_assembly/gear_pair_red.obj",
+    "gear_assembly/gear_tet.npz": "collision/gear_assembly/gear_tet.obj",
+    "grasp_chip/chip_curved_medium_tet.npz": "collision/grasp_chip/chip_curved_medium_tet.obj",
+    "grasp_chip/chip_curved_medium_visual.usda": "collision/grasp_chip/chip_curved_medium_visual.obj",
+    "grasp_chip/chip_curved_shard_0_tet.npz": "collision/grasp_chip/chip_curved_shard_0_tet.obj",
+    "grasp_chip/chip_curved_shard_0_visual.usda": "collision/grasp_chip/chip_curved_shard_0_visual.obj",
+    "grasp_chip/chip_curved_shard_1_tet.npz": "collision/grasp_chip/chip_curved_shard_1_tet.obj",
+    "grasp_chip/chip_curved_shard_1_visual.usda": "collision/grasp_chip/chip_curved_shard_1_visual.obj",
+    "grasp_chip/chip_curved_shard_2_tet.npz": "collision/grasp_chip/chip_curved_shard_2_tet.obj",
+    "grasp_chip/chip_curved_shard_2_visual.usda": "collision/grasp_chip/chip_curved_shard_2_visual.obj",
+    "grasp_chip/chip_curved_shard_3_tet.npz": "collision/grasp_chip/chip_curved_shard_3_tet.obj",
+    "grasp_chip/chip_curved_shard_3_visual.usda": "collision/grasp_chip/chip_curved_shard_3_visual.obj",
+    "grasp_chip/chip_curved_shard_4_tet.npz": "collision/grasp_chip/chip_curved_shard_4_tet.obj",
+    "grasp_chip/chip_curved_shard_4_visual.usda": "collision/grasp_chip/chip_curved_shard_4_visual.obj",
+    "grasp_chip/chip_curved_shard_5_tet.npz": "collision/grasp_chip/chip_curved_shard_5_tet.obj",
+    "grasp_chip/chip_curved_shard_5_visual.usda": "collision/grasp_chip/chip_curved_shard_5_visual.obj",
+    "grasp_chip/chip_landing_tray_tet.npz": "collision/grasp_chip/chip_landing_tray_tet.obj",
+    "grasp_chip/chip_serving_plate_visual.usda": "collision/grasp_chip/chip_serving_plate_visual.obj",
+    "insert_USB/slot_start.usd": "collision/insert_USB/slot_start.obj",
+    "insert_USB/slot_target.usd": "collision/insert_USB/slot_target.obj",
+    "insert_USB/slot_target_tet.npz": "collision/insert_USB/slot_target_tet.obj",
+    "insert_USB/usb.usd": "collision/insert_USB/usb.obj",
+    "insert_USB/usb_tet.npz": "collision/insert_USB/usb_tet.obj",
+    "insert_block/block_blue_cube.usd": "collision/insert_block/block_blue_cube.obj",
+    "insert_block/block_blue_cube_tet.npz": "collision/insert_block/block_blue_cube_tet.obj",
+    "insert_block/block_blue_half_cylinder.usd": "collision/insert_block/block_blue_half_cylinder.obj",
+    "insert_block/block_blue_half_cylinder_tet.npz": "collision/insert_block/block_blue_half_cylinder_tet.obj",
+    "insert_block/block_red_hexagonal_prism.usd": "collision/insert_block/block_red_hexagonal_prism.obj",
+    "insert_block/block_red_hexagonal_prism_tet.npz": "collision/insert_block/block_red_hexagonal_prism_tet.obj",
+    "insert_block/box_with_holes_yellow.usd": "collision/insert_block/box_with_holes_yellow.obj",
+    "insert_block/box_with_holes_yellow_tet.npz": "collision/insert_block/box_with_holes_yellow_tet.obj",
+    "plate.usda": "collision/plate.obj",
+    "pull_drawer/cabinet_body.usd": "collision/pull_drawer/cabinet_body.obj",
+    "pull_drawer/lower_drawer.usd": "collision/pull_drawer/lower_drawer.obj",
+    "pull_drawer/upper_drawer.usd": "collision/pull_drawer/upper_drawer.obj",
+    "pull_drawer/upper_drawer_tet.npz": "collision/pull_drawer/upper_drawer_tet.obj",
+    "roughness_task/black_rough_cuboid.usd": "collision/roughness_task/black_rough_cuboid.obj",
+    "roughness_task/black_rough_cuboid_tet.npz": "collision/roughness_task/black_rough_cuboid_tet.obj",
+    "roughness_task/black_smooth_cuboid.usd": "collision/roughness_task/black_smooth_cuboid.obj",
+    "roughness_task/black_smooth_cuboid_tet.npz": "collision/roughness_task/black_smooth_cuboid_tet.obj",
+    "roughness_task/blue_square_plate.usd": "collision/roughness_task/blue_square_plate.obj",
+    "roughness_task/red_smooth_cuboid.usd": "collision/roughness_task/red_smooth_cuboid.obj",
+    "roughness_task/yellow_square_plate.usd": "collision/roughness_task/yellow_square_plate.obj"
+  },
+  "illumination": {
+    "ambient_light": [
+      0.35,
+      0.35,
+      0.35
+    ],
+    "lights": [
+      {
+        "color": [
+          1.0,
+          0.99,
+          0.97
+        ],
+        "dir": [
+          -0.35,
+          -0.45,
+          -0.82
+        ],
+        "intensity": 3.2,
+        "type": "directional"
+      },
+      {
+        "color": [
+          0.85,
+          0.9,
+          1.0
+        ],
+        "dir": [
+          0.6,
+          0.3,
+          -0.74
+        ],
+        "intensity": 1.4,
+        "type": "directional"
+      }
+    ]
+  },
+  "materials": {
+    "empty_can_selection/basket_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        184,
+        184,
+        184
+      ],
+      "texture": "./basket_texture.png"
+    },
+    "empty_can_selection/fanta_can_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.45,
+      "srgb8": [
+        184,
+        184,
+        184
+      ],
+      "texture": "./fanta_china_side_256x128.jpg"
+    },
+    "empty_can_selection/pepsi_can_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.45,
+      "srgb8": [
+        184,
+        184,
+        184
+      ],
+      "texture": "./Image_1.jpg"
+    },
+    "gear_assembly/gear_pair_base.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        1,
+        1,
+        1
+      ],
+      "texture": null
+    },
+    "gear_assembly/gear_pair_blue.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        0,
+        168,
+        209
+      ],
+      "texture": null
+    },
+    "gear_assembly/gear_pair_red.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        217,
+        13,
+        8
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_curved_medium_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        184,
+        184,
+        184
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_curved_shard_0_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "srgb8": [
+        212,
+        166,
+        84
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_curved_shard_1_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "srgb8": [
+        212,
+        166,
+        84
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_curved_shard_2_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "srgb8": [
+        212,
+        166,
+        84
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_curved_shard_3_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "srgb8": [
+        212,
+        166,
+        84
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_curved_shard_4_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "srgb8": [
+        212,
+        166,
+        84
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_curved_shard_5_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.9,
+      "srgb8": [
+        212,
+        166,
+        84
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_kitchen_decoration.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        184,
+        184,
+        184
+      ],
+      "texture": null
+    },
+    "grasp_chip/chip_serving_plate_visual.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.28,
+      "srgb8": [
+        232,
+        222,
+        191
+      ],
+      "texture": null
+    },
+    "insert_USB/slot_start.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        0,
+        168,
+        209
+      ],
+      "texture": null
+    },
+    "insert_USB/slot_target.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        230,
+        13,
+        10
+      ],
+      "texture": null
+    },
+    "insert_USB/usb.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        1,
+        1,
+        1
+      ],
+      "texture": null
+    },
+    "insert_block/block_blue_cube.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        56,
+        180,
+        221
+      ],
+      "texture": null
+    },
+    "insert_block/block_blue_half_cylinder.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        5,
+        71,
+        242
+      ],
+      "texture": null
+    },
+    "insert_block/block_red_hexagonal_prism.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        230,
+        13,
+        10
+      ],
+      "texture": null
+    },
+    "insert_block/box_with_holes_yellow.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        255,
+        209,
+        5
+      ],
+      "texture": null
+    },
+    "plate.usda": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        184,
+        184,
+        184
+      ],
+      "texture": null
+    },
+    "pull_drawer/cabinet_body.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        92,
+        51,
+        23
+      ],
+      "texture": null
+    },
+    "pull_drawer/lower_drawer.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        92,
+        51,
+        23
+      ],
+      "texture": null
+    },
+    "pull_drawer/upper_drawer.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        92,
+        51,
+        23
+      ],
+      "texture": null
+    },
+    "roughness_task/black_rough_cuboid.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        1,
+        1,
+        1
+      ],
+      "texture": null
+    },
+    "roughness_task/black_smooth_cuboid.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        1,
+        1,
+        1
+      ],
+      "texture": null
+    },
+    "roughness_task/blue_square_plate.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        0,
+        168,
+        209
+      ],
+      "texture": null
+    },
+    "roughness_task/red_smooth_cuboid.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        230,
+        13,
+        10
+      ],
+      "texture": null
+    },
+    "roughness_task/yellow_square_plate.usd": {
+      "alpha": 1.0,
+      "metallic": 0.0,
+      "roughness": 0.5,
+      "srgb8": [
+        242,
+        199,
+        13
+      ],
+      "texture": null
+    }
+  },
+  "source": "third_party/OpenViTac/assets",
+  "tet": {
+    "empty_can_selection/fanta_can_tet.npz": "tet/empty_can_selection/fanta_can_tet.npz",
+    "empty_can_selection/pepsi_can_tet.npz": "tet/empty_can_selection/pepsi_can_tet.npz",
+    "gear_assembly/gear_tet.npz": "tet/gear_assembly/gear_tet.npz",
+    "grasp_chip/chip_curved_medium_tet.npz": "tet/grasp_chip/chip_curved_medium_tet.npz",
+    "grasp_chip/chip_curved_shard_0_tet.npz": "tet/grasp_chip/chip_curved_shard_0_tet.npz",
+    "grasp_chip/chip_curved_shard_1_tet.npz": "tet/grasp_chip/chip_curved_shard_1_tet.npz",
+    "grasp_chip/chip_curved_shard_2_tet.npz": "tet/grasp_chip/chip_curved_shard_2_tet.npz",
+    "grasp_chip/chip_curved_shard_3_tet.npz": "tet/grasp_chip/chip_curved_shard_3_tet.npz",
+    "grasp_chip/chip_curved_shard_4_tet.npz": "tet/grasp_chip/chip_curved_shard_4_tet.npz",
+    "grasp_chip/chip_curved_shard_5_tet.npz": "tet/grasp_chip/chip_curved_shard_5_tet.npz",
+    "grasp_chip/chip_landing_tray_tet.npz": "tet/grasp_chip/chip_landing_tray_tet.npz",
+    "insert_USB/slot_target_tet.npz": "tet/insert_USB/slot_target_tet.npz",
+    "insert_USB/usb_tet.npz": "tet/insert_USB/usb_tet.npz",
+    "insert_block/block_blue_cube_tet.npz": "tet/insert_block/block_blue_cube_tet.npz",
+    "insert_block/block_blue_half_cylinder_tet.npz": "tet/insert_block/block_blue_half_cylinder_tet.npz",
+    "insert_block/block_red_hexagonal_prism_tet.npz": "tet/insert_block/block_red_hexagonal_prism_tet.npz",
+    "insert_block/box_with_holes_yellow_tet.npz": "tet/insert_block/box_with_holes_yellow_tet.npz",
+    "pull_drawer/upper_drawer_tet.npz": "tet/pull_drawer/upper_drawer_tet.npz",
+    "roughness_task/black_rough_cuboid_tet.npz": "tet/roughness_task/black_rough_cuboid_tet.npz",
+    "roughness_task/black_smooth_cuboid_tet.npz": "tet/roughness_task/black_smooth_cuboid_tet.npz"
+  },
+  "tool_geometries": {
+    "franka_panda_gsmini": {
+      "center_in_ee": [
+        -8.1645e-05,
+        -0.000229411,
+        0.118181646
+      ],
+      "closed_at_upper": false,
+      "ee_link": "panda_hand",
+      "finger_count": 2,
+      "finger_q": [
+        0.0,
+        0.04
+      ],
+      "open_travel": 0.039999999,
+      "pad_extent": [
+        0.02075,
+        0.004,
+        0.02525
+      ],
+      "pad_gap_closed": 0.007127577,
+      "pad_normal_in_ee": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "franka_panda_xense": {
+      "center_in_ee": [
+        0.0,
+        0.0,
+        0.125
+      ],
+      "closed_at_upper": false,
+      "ee_link": "panda_hand",
+      "finger_count": 2,
+      "finger_q": [
+        0.0,
+        0.04
+      ],
+      "open_travel": 0.04,
+      "pad_extent": [
+        0.017476,
+        0.002082,
+        0.029366
+      ],
+      "pad_gap_closed": 0.002,
+      "pad_normal_in_ee": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    }
+  },
+  "visual": {
+    "empty_can_selection/basket_visual.usda": "visual/empty_can_selection/basket_visual.npz",
+    "empty_can_selection/fanta_can_visual.usda": "visual/empty_can_selection/fanta_can_visual.npz",
+    "empty_can_selection/pepsi_can_visual.usda": "visual/empty_can_selection/pepsi_can_visual.npz",
+    "gear_assembly/gear_pair_base.usd": "visual/gear_assembly/gear_pair_base.npz",
+    "gear_assembly/gear_pair_blue.usd": "visual/gear_assembly/gear_pair_blue.npz",
+    "gear_assembly/gear_pair_red.usd": "visual/gear_assembly/gear_pair_red.npz",
+    "grasp_chip/chip_curved_medium_visual.usda": "visual/grasp_chip/chip_curved_medium_visual.npz",
+    "grasp_chip/chip_curved_shard_0_visual.usda": "visual/grasp_chip/chip_curved_shard_0_visual.npz",
+    "grasp_chip/chip_curved_shard_1_visual.usda": "visual/grasp_chip/chip_curved_shard_1_visual.npz",
+    "grasp_chip/chip_curved_shard_2_visual.usda": "visual/grasp_chip/chip_curved_shard_2_visual.npz",
+    "grasp_chip/chip_curved_shard_3_visual.usda": "visual/grasp_chip/chip_curved_shard_3_visual.npz",
+    "grasp_chip/chip_curved_shard_4_visual.usda": "visual/grasp_chip/chip_curved_shard_4_visual.npz",
+    "grasp_chip/chip_curved_shard_5_visual.usda": "visual/grasp_chip/chip_curved_shard_5_visual.npz",
+    "grasp_chip/chip_serving_plate_visual.usda": "visual/grasp_chip/chip_serving_plate_visual.npz",
+    "insert_USB/slot_start.usd": "visual/insert_USB/slot_start.npz",
+    "insert_USB/slot_target.usd": "visual/insert_USB/slot_target.npz",
+    "insert_USB/usb.usd": "visual/insert_USB/usb.npz",
+    "insert_block/block_blue_cube.usd": "visual/insert_block/block_blue_cube.npz",
+    "insert_block/block_blue_half_cylinder.usd": "visual/insert_block/block_blue_half_cylinder.npz",
+    "insert_block/block_red_hexagonal_prism.usd": "visual/insert_block/block_red_hexagonal_prism.npz",
+    "insert_block/box_with_holes_yellow.usd": "visual/insert_block/box_with_holes_yellow.npz",
+    "plate.usda": "visual/plate.npz",
+    "pull_drawer/cabinet_body.usd": "visual/pull_drawer/cabinet_body.npz",
+    "pull_drawer/lower_drawer.usd": "visual/pull_drawer/lower_drawer.npz",
+    "pull_drawer/upper_drawer.usd": "visual/pull_drawer/upper_drawer.npz",
+    "roughness_task/black_rough_cuboid.usd": "visual/roughness_task/black_rough_cuboid.npz",
+    "roughness_task/black_smooth_cuboid.usd": "visual/roughness_task/black_smooth_cuboid.npz",
+    "roughness_task/blue_square_plate.usd": "visual/roughness_task/blue_square_plate.npz",
+    "roughness_task/red_smooth_cuboid.usd": "visual/roughness_task/red_smooth_cuboid.npz",
+    "roughness_task/yellow_square_plate.usd": "visual/roughness_task/yellow_square_plate.npz"
+  }
+}

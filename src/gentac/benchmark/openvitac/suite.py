@@ -1,4 +1,4 @@
-"""Reserved OpenViTac BenchmarkSuite registration and tactile task taxonomy."""
+"""OpenViTac BenchmarkSuite registration and official 10-task tactile taxonomy."""
 
 from __future__ import annotations
 
@@ -6,25 +6,25 @@ from typing import ClassVar
 
 from ..core.task import BaseTask, BenchmarkSuite, register_suite
 from .embodiments import OPENVITAC_EMBODIMENTS, OpenViTacEmbodiment
+from .prefabricated import TASKS
+from .runner import OpenViTacTask
 
 TASK_CATEGORIES: dict[str, tuple[str, ...]] = {
     "property_perception": (
-        "classify_hardness",
-        "classify_texture",
-        "classify_weight",
+        "weight_classification",
+        "hardness_classification",
+        "roughness_classification",
+        "roughness_guided_regrasp",
+        "empty_can_selection",
     ),
-    "fragility_aware": (
-        "grasp_fragile_egg",
-        "pour_soft_cup",
-    ),
+    "fragility_aware": ("grasp_chip",),
     "contact_rich": (
-        "wipe_surface",
-        "unscrew_cap",
-        "slide_book",
+        "gear_assembly",
+        "pull_drawer",
     ),
     "precision_manipulation": (
-        "peg_insertion",
-        "usb_insertion",
+        "insert_USB",
+        "insert_block",
     ),
 }
 
@@ -35,7 +35,7 @@ OPENVITAC_TASKS: tuple[str, ...] = tuple(
 
 @register_suite
 class OpenViTacSuite(BenchmarkSuite):
-    """Reserved OpenViTac 10-task visuotactile benchmark suite across 4 categories."""
+    """OpenViTac 10-task visuotactile benchmark suite across 4 tactile capabilities."""
 
     name: ClassVar[str] = "openvitac"
     tasks: ClassVar[tuple[str, ...]] = OPENVITAC_TASKS
@@ -43,15 +43,12 @@ class OpenViTacSuite(BenchmarkSuite):
     embodiments: ClassVar[dict[str, OpenViTacEmbodiment]] = OPENVITAC_EMBODIMENTS
 
     def sample(self, task_name: str, seed: int) -> BaseTask:
-        """Validate ``task_name`` and raise ``NotImplementedError`` until ported."""
-        if task_name not in self.tasks:
+        """Sample a deterministic OpenViTac task instance."""
+        if task_name not in TASKS:
             raise ValueError(
                 f"Unknown OpenViTac task {task_name!r}, choose from {', '.join(self.tasks)}"
             )
-        raise NotImplementedError(
-            f"OpenViTac task {task_name!r} (seed={seed}) is reserved and not yet ported "
-            "because OpenViTac assets and task scenes have not been imported."
-        )
+        return OpenViTacTask(TASKS[task_name], seed=seed)
 
 
 __all__ = ["OPENVITAC_TASKS", "TASK_CATEGORIES", "OpenViTacSuite"]
