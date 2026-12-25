@@ -1,9 +1,9 @@
-"""Preview or record a UniVTAC expert in Genesis."""
+"""Preview or record a benchmark expert (UniVTAC or OpenViTac) in Genesis."""
 
 import argparse
 from pathlib import Path
 
-from gentac.benchmark import TASKS, run_expert
+from gentac.benchmark import ALL_TASKS, SUITES, run_expert
 from gentac.io.recording import destination
 from gentac.sensors.presets import SENSORS
 
@@ -11,7 +11,8 @@ from gentac.sensors.presets import SENSORS
 def main() -> None:
     """Select the task, sensor and output for one expert run."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task", choices=TASKS)
+    parser.add_argument("task", choices=ALL_TASKS)
+    parser.add_argument("--suite", choices=SUITES, default=None)
     parser.add_argument("--sensor", choices=("rigid", *SENSORS), default="rigid")
     parser.add_argument(
         "--viewer",

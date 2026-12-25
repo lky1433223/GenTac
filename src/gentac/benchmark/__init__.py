@@ -21,12 +21,15 @@ from .core.task import (
     get_suite,
     register_suite,
 )
-from .openvitac import OpenViTacSuite
+from .openvitac import OPENVITAC_TASKS, OpenViTacSuite
 from .univtac import TASKS, Expert, UniVTACSuite, sample
 
 SUITES: tuple[str, ...] = _task.SUITES
+ALL_TASKS: tuple[str, ...] = (*TASKS, *OPENVITAC_TASKS)
 
 __all__ = [
+    "ALL_TASKS",
+    "OPENVITAC_TASKS",
     "SUITES",
     "TASKS",
     "BaseTask",
@@ -40,15 +43,34 @@ __all__ = [
     "collect",
     "get_suite",
     "register_suite",
+    "resolve_suite",
     "run_expert",
     "sample",
 ]
+
+
+def resolve_suite(task: str, suite: str | None = None) -> BenchmarkSuite:
+    """Resolve the registered ``BenchmarkSuite`` owning ``task``."""
+    if suite is not None:
+        resolved = get_suite(suite)
+        if task not in resolved.tasks:
+            raise ValueError(
+                f"Task {task!r} is not in suite {suite!r}; "
+                f"choose from {', '.join(resolved.tasks)}"
+            )
+        return resolved
+    for name in SUITES:
+        candidate = get_suite(name)
+        if task in candidate.tasks:
+            return candidate
+    raise ValueError(f"Unknown benchmark task {task!r}")
 
 
 def run_expert(
     output: Path | None,
     task: str,
     *,
+    suite: str | None = None,
     sensor: str = "rigid",
     viewer: bool = False,
     record: bool = False,
@@ -76,7 +98,8 @@ def run_expert(
     backend = benchmark_backend(sensor, contact)
     if device is None:
         device = "cuda" if contact == "ipc" else "cpu"
-    if task not in TASKS or device not in ("cpu", "cuda"):
+    resolved_suite = resolve_suite(task, suite)
+    if device not in ("cpu", "cuda"):
         raise ValueError("Unknown benchmark task or device")
     if contact == "ipc":
         require_ipc(device)
@@ -100,6 +123,7 @@ def run_expert(
     if gs.backend != (gs.cpu if device == "cpu" else gs.cuda):
         raise RuntimeError(f"Requested {device}, but Genesis initialized {gs.backend}")
     report = {
+        "suite": resolved_suite.name,
         "task": task,
         "sensor": sensor,
         "planner": planner,
@@ -113,8 +137,8 @@ def run_expert(
     with destination as folder:
         for index in range(seed, seed + (max_attempts if record else 1)):
             gs.utils.misc.set_random_seed(index % (2**32))
-            print(f"{task} seed={index}", flush=True)
-            initial = sample(task, index)
+            print(f"{resolved_suite.name}/{task} seed={index}", flush=True)
+            initial = resolved_suite.sample(task, index)
             entry: dict = {"seed": index, "success": False}
             try:
                 with Environment(

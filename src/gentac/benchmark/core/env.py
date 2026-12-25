@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,7 +11,6 @@ from typing import Any, Self
 import genesis as gs
 import numpy as np
 import trimesh
-from scipy.spatial.transform import Rotation
 
 from ...backends import (
     IPC_BOND_STRENGTH,
@@ -57,21 +57,10 @@ from ...sim.grasp_runner import (
 )
 from ...sim.session import build_scene
 from ...sim.stage_rig import STEP_S
-from ..univtac.assets import (
-    ASSETS,
-    MANIFEST,
-    MATERIALS,
-    add_support,
-    apply_visual,
-    lighting,
-    plate_geometry,
-)
 from .preview import Preview
+from .scene_spec import SceneHooks
 from .task import BaseTask
 
-# A single hull fills these bores and tapers the cylindrical bottle necks.
-SOCKETS = {"TestTubeBase", "TestTubeHoleSlot", "TestTubeSlot", "HDMISlot", "KeySlot"}
-BOTTLES = {"Bottle", "BottleLift"}
 SAP_ITERS = 8
 PCG_ITERS = 16
 # Reference optical distances and grasp thresholds (mm), from UniVTAC
@@ -93,82 +82,15 @@ _benchmark_finger_offset = PandaParallelGripper.benchmark_finger_offset
 
 
 def transform(link: Any) -> np.ndarray:
-    """Read a Genesis link or entity transform in world coordinates."""
-    position = to_numpy(link.get_pos()).reshape(3)
-    rotation = quat_wxyz_to_matrix(to_numpy(link.get_quat()).reshape(4))
-    result = pose(position)
-    result[:3, :3] = rotation
-    return result
-
-
-def add_actors(
-    scene: gs.Scene,
-    task: BaseTask,
-    coupling_friction: float | None,
-    *,
-    ipc: bool = False,
-) -> tuple[list[Any], list[trimesh.Trimesh], list[float]]:
-    """Build the same task assets for rigid, FEM+SAP, and IPC scenes."""
-    actors = []
-    meshes = []
-    densities = []
-    for actor_decl in task.active_actors:
-        name = actor_decl.asset
-        frame = actor_decl.initial.to_transformation_matrix()
-        density = actor_decl.density
-        asset = ASSETS / (name + ".obj")
-        densities.append(density)
-        props = MATERIALS[name]
-        color = (*[v / 255 for v in props["srgb8"]], props["alpha"])
-        geometry: dict[str, Any] = {}
-        if ipc or (coupling_friction is None and name in SOCKETS):
-            geometry = {"convexify": False, "watertighten": None}
-        elif coupling_friction is None and name in BOTTLES:
-            geometry = {
-                "decompose_object_error_threshold": 0.0,
-                "coacd_options": gs.options.CoacdOptions(threshold=0.02),
-            }
-        elif coupling_friction is not None:
-            geometry = {"convexify": False}
-        actor_friction = task.friction or 0.5
-        if ipc:
-            # The barrier requires positive separation from the table at frame zero.
-            vertices = trimesh.load_mesh(asset).vertices
-            bottom = (vertices @ frame[2, :3]).min() + frame[2, 3]
-            frame[2, 3] += max(0.0, IPC_CONTACT_DISTANCE_M - bottom)
-        entity = scene.add_entity(
-            gs.morphs.Mesh(
-                file=str(asset),
-                pos=tuple(frame[:3, 3]),
-                quat=tuple(quat(frame)),
-                fixed=False,
-                **geometry,
-                decimate=False,
-            ),
-            material=gs.materials.Rigid(
-                rho=density,
-                friction=actor_friction,
-                coup_friction=(
-                    coupling_friction
-                    if coupling_friction is not None
-                    else actor_friction
-                    if ipc
-                    else 0.5
-                ),
-                needs_coup=ipc or coupling_friction is not None,
-                coup_type="ipc_only" if ipc else None,
-            ),
-            surface=gs.surfaces.Default(
-                color=color,
-                roughness=props["roughness"],
-                metallic=props["metallic"],
-                smooth=True,
-            ),
-            name=name,
-        )
-        meshes.append(apply_visual(entity, name))
-        actors.append(entity)
-    return actors, meshes, densities
+    """Read a Genesis link, rigid entity, or FEM entity transform in world coordinates."""
+    if hasattr(link, "get_pos") and hasattr(link, "get_quat"):
+        position = to_numpy(link.get_pos()).reshape(3)
+        rotation = quat_wxyz_to_matrix(to_numpy(link.get_quat()).reshape(4))
+        result = pose(position)
+        result[:3, :3] = rotation
+        return result
+    pts = to_numpy(link.get_state().pos).reshape(-1, 3)
+    return pose(pts.mean(axis=0))
 
 
 class Environment:
@@ -191,6 +113,7 @@ class Environment:
             raise ValueError("Use a positive sample interval")
         self._initial_task = deepcopy(task)
         self.task = deepcopy(task)
+        self.hooks: SceneHooks = self.task.scene_hooks
         self.sensor = sensor
         self.backend = benchmark_backend(sensor, contact)
         self.ipc_enabled = contact == "ipc"
@@ -242,6 +165,11 @@ class Environment:
         self.grasp_world = self.task.grasp
         self.initial_z: float | None = None
         self.contacts = [(np.empty((0, 3)), np.empty((0, 3))) for _ in range(2)]
+        self.actor_handles: dict[str, Any] = {}
+        self.primary_entity: Any = None
+        self.fixed_actor_names: list[str] = []
+        self.contact_mesh: trimesh.Trimesh | None = None
+        self._post_step_hooks: list[Callable[[Environment], None]] = []
         self.scratch = TemporaryDirectory(prefix="gentac-task-")
 
     def __enter__(self) -> Self:
@@ -273,6 +201,8 @@ class Environment:
         path, self.thickness = FrankaMjcfBuilder.build_tactile_mjcf(
             folder, spec, self.preset.housing, finger_offset=self.finger_offset
         )
+        init_q = self.hooks.initial_qpos(self.task)
+        home_q = HOME.copy() if init_q is None else init_q.copy()
         start_scene = gs.Scene(show_viewer=False, renderer=None)
         try:
             arm = FrankaManipulator.add_to_scene(
@@ -283,7 +213,7 @@ class Environment:
                 gripper=self.gripper,
             )
             build_scene(start_scene, capture_camera=False)
-            arm.entity.set_qpos(HOME.copy())
+            arm.entity.set_qpos(home_q)
             poses = [arm.finger_pose(name, self.offset) for name in FINGERS]
         finally:
             start_scene.destroy()
@@ -304,7 +234,7 @@ class Environment:
         solver_options = contact_backend.solver_options(
             spec,
             STEP_S,
-            rigid_pairs=len(self.task.actors) > 1,
+            rigid_pairs=self.task.needs_rigid_pairs,
             # Genesis 1.4.6 midpoint integration can discard SAP angular impulses.
             rigid_integrator=None if self.ipc_enabled else gs.integrator.Euler,
         )
@@ -313,7 +243,7 @@ class Environment:
             viewer_options=viewer_options,
             renderer=gs.renderers.Rasterizer() if self.cameras or self.video else None,
             sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
-            vis_options=lighting(),
+            vis_options=self.hooks.lighting(),
             **solver_options,
         )
         scene = self.scene
@@ -329,16 +259,25 @@ class Environment:
             gripper=self.gripper,
         )
         self.robot = self.manipulator.entity
-        add_support(scene, ipc=self.ipc_enabled)
-        self.actors, self.meshes, self.densities = add_actors(
+        self.hooks.add_support(scene, ipc=self.ipc_enabled)
+        built = self.hooks.add_actors(
             scene, self.task, self.actor_coupling_friction, ipc=self.ipc_enabled
         )
+        self.actors = built.entities
+        self.meshes = built.visual_meshes
+        self.densities = built.densities
+        self.contact_mesh = built.contact_mesh
+        self.primary_entity = built.primary_entity or (
+            self.actors[0] if self.actors else None
+        )
+        self.fixed_actor_names = list(built.fixed_actor_names)
+        self.actor_handles = dict(built.actor_handles)
         if self.ipc_enabled and isinstance(contact_backend, FemIpcBackend):
             assert contact_backend.coupler is not None
             contact_backend.coupler.configure_rigid_pads(
                 self.robot,
-                HOME,
-                primary_entity=self.actors[0],
+                home_q,
+                primary_entity=self.primary_entity,
                 pad_links=(),
             )
 
@@ -369,6 +308,8 @@ class Environment:
 
     def _build_rigid(self, folder: Path, viewer_options: Any) -> None:
         path = FrankaMjcfBuilder.build_rigid_pad_mjcf(folder, self.gripper_offset)
+        init_q = self.hooks.initial_qpos(self.task)
+        home_q = HOME.copy() if init_q is None else init_q.copy()
         if self.ipc_enabled:
             ipc_backend = FemIpcBackend()
             self._contact_backend = ipc_backend
@@ -383,7 +324,7 @@ class Environment:
                     gs.renderers.Rasterizer() if self.cameras or self.video else None
                 ),
                 sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
-                vis_options=lighting(),
+                vis_options=self.hooks.lighting(),
                 **solver_options,
             )
             robot_material = ipc_backend.rigid_material(
@@ -393,16 +334,57 @@ class Environment:
                 gravity_compensation=1.0,
                 coup_links=list(FINGERS),
             )
+        elif self.task.needs_fem_object_solver:
+            fem_backend = FemSapBackend(
+                hydroelastic_modulus_pa=GRASP_HYDROELASTIC_MODULUS_PA,
+                sap_iterations=SAP_ITERS,
+                pcg_iterations=PCG_ITERS,
+                rigid_floor_contact_type="vert",
+            )
+            self._contact_backend = fem_backend
+            self.substeps = 4
+            solver_options = fem_backend.solver_options(
+                get_sensor("gelsight_mini").gel,
+                STEP_S,
+                rigid_pairs=self.task.needs_rigid_pairs,
+                rigid_integrator=gs.integrator.Euler,
+            )
+            self.scene = gs.Scene(
+                show_viewer=self.viewer,
+                viewer_options=viewer_options,
+                renderer=(
+                    gs.renderers.Rasterizer() if self.cameras or self.video else None
+                ),
+                sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
+                vis_options=self.hooks.lighting(),
+                **solver_options,
+            )
+            robot_material = gs.materials.Rigid(
+                gravity_compensation=1.0, needs_coup=True
+            )
         else:
             self.substeps = 2
+            rigid_options = (
+                gs.options.RigidOptions(
+                    noslip_iterations=5,
+                    enable_torsional_friction=True,
+                    box_box_detection=True,
+                )
+                if self.task.friction is not None
+                else None
+            )
             self.scene = gs.Scene(
                 show_viewer=self.viewer,
                 viewer_options=viewer_options,
                 sim_options=gs.options.SimOptions(dt=STEP_S, substeps=self.substeps),
-                vis_options=lighting(),
+                rigid_options=rigid_options,
+                vis_options=self.hooks.lighting(),
             )
-            robot_material = gs.materials.Rigid(gravity_compensation=1.0)
-        add_support(self.scene, ipc=self.ipc_enabled)
+            robot_material = gs.materials.Rigid(
+                gravity_compensation=1.0,
+                friction=self.task.friction if self.task.friction is not None else 1.0,
+            )
+        self.hooks.add_support(self.scene, ipc=self.ipc_enabled)
         self.manipulator = FrankaManipulator.add_to_scene(
             self.scene,
             path,
@@ -411,15 +393,22 @@ class Environment:
             gripper=self.gripper,
         )
         self.robot = self.manipulator.entity
-        self.actors, self.meshes, self.densities = add_actors(
-            self.scene, self.task, None, ipc=self.ipc_enabled
+        built = self.hooks.add_actors(self.scene, self.task, None, ipc=self.ipc_enabled)
+        self.actors = built.entities
+        self.meshes = built.visual_meshes
+        self.densities = built.densities
+        self.contact_mesh = built.contact_mesh
+        self.primary_entity = built.primary_entity or (
+            self.actors[0] if self.actors else None
         )
+        self.fixed_actor_names = list(built.fixed_actor_names)
+        self.actor_handles = dict(built.actor_handles)
         if self.ipc_enabled:
             coupler = GenTacIPCCoupler(
                 self.scene,
                 robot=self.robot,
-                home_qpos=HOME,
-                primary_entity=self.actors[0],
+                home_qpos=home_q,
+                primary_entity=self.primary_entity,
                 rigid_pad_links=FINGERS,
             )
             self.scene.sim._coupler = coupler
@@ -458,26 +447,29 @@ class Environment:
             if self.ipc_enabled
             else self.task.actors
         )
-        self.command = HOME.copy()
+        init_q = self.hooks.initial_qpos(self.task)
+        self.command = HOME.copy() if init_q is None else init_q.copy()
         assert self.manipulator is not None
         self.arm, self.digits = self.manipulator.configure(self.command)
         hand_to_tcp = self._grasp_frame()
         self.manipulator.hand_to_tcp = hand_to_tcp
-        self.contact_mesh = trimesh.load_mesh(
-            ASSETS / (next(iter(self.task.actors)) + ".obj")
-        )
 
         self.grasp_world = self.task.grasp
         self.planner = Planner(
             self.robot,
             self.planner_name,
             hand_to_tcp=hand_to_tcp,
-            contact_actor=self.actors[0] if self.preset is None else None,
+            contact_actor=(
+                self.primary_entity
+                if self.preset is None and hasattr(self.primary_entity, "geoms")
+                else None
+            ),
         )
         self.robot.control_dofs_position(self.command)
         if self.preset is not None:
             self._bind_pads()
         self.task.bind(self)
+        self._post_step_hooks = self.hooks.post_step_hooks(self)
         if self.ipc_enabled:
             scene.sim.coupler.ready = True
         if self.preview:
@@ -533,39 +525,7 @@ class Environment:
         return pose(center[:3].round(9))
 
     def _add_cameras(self) -> None:
-        scene = self.scene
-        # UniVTAC CameraCfg uses OpenGL camera axes and scalar-first quaternions.
-        location, orientation, focal, aperture, near = {
-            "grasp_classify": (
-                (1.0, 0.0, 0.15),
-                (0.5, 0.5, 0.5, 0.5),
-                2.5,
-                3.6,
-                0.1,
-            ),
-            "insert_HDMI": (
-                (0.74, 0.0, 0.066),
-                (0.512, 0.512, 0.487, 0.487),
-                2.5,
-                3.6,
-                0.1,
-            ),
-        }.get(
-            self.task.name,
-            ((0.554, 1.0, 0.15), (0.0, 0.0, 0.707, 0.707), 1.94, 2.688, 0.01),
-        )
-        axes = Rotation.from_quat(np.roll(orientation, -1)).as_matrix()
-        self.head = scene.add_camera(
-            res=(480, 270),
-            pos=location,
-            lookat=tuple(location - axes[:, 2]),
-            up=tuple(axes[:, 1]),
-            fov=float(np.rad2deg(2 * np.arctan(aperture * 270 / (2 * focal * 480)))),
-            near=near,
-            far=100.0,
-            GUI=False,
-        )
-        self.wrist = scene.add_camera(res=(480, 270), GUI=False)
+        self.head, self.wrist = self.hooks.add_cameras(self.scene, self.task)
 
     def _bind_pads(self) -> None:
         assert self._installer is not None
@@ -580,11 +540,13 @@ class Environment:
         if isinstance(self.feedback, ForceAdaptiveGripper):
             self.feedback.reset()
         self.task = deepcopy(self._initial_task)
+        self.hooks = self.task.scene_hooks
         self.history.clear()
         self.actions.clear()
         self.frames = [[], []]
         self.paused = False
-        self.command = HOME.copy()
+        init_q = self.hooks.initial_qpos(self.task)
+        self.command = HOME.copy() if init_q is None else init_q.copy()
         self.robot.set_qpos(self.command)
         self.robot.control_dofs_position(self.command)
         self.steps = self.elapsed = 0
@@ -595,6 +557,8 @@ class Environment:
         if self.preset is not None:
             self._bind_pads()
         self.task.bind(self)
+        self.hooks.on_reset(self)
+        self._post_step_hooks = self.hooks.post_step_hooks(self)
         if self.preview:
             self.preview.task = self.task
             self.preview.frames.clear()
@@ -608,7 +572,7 @@ class Environment:
     @property
     def obj(self) -> np.ndarray:
         """World pose of the manipulated asset origin."""
-        return transform(self.actors[0])
+        return transform(self.primary_entity)
 
     @property
     def qpos(self) -> np.ndarray:
@@ -676,6 +640,8 @@ class Environment:
                 )
                 for side in SIDES
             ]
+        for hook in self._post_step_hooks:
+            hook(self)
         self.elapsed += 1
         if self.preview:
             self.preview.capture(self.elapsed, phase)
@@ -842,14 +808,15 @@ class Environment:
             raise RuntimeError("Nonfinite benchmark state")
         data["control_qpos"] = np.asarray(self.actions).reshape(-1, 8)
         data.update(self.manipulator.visual_mesh_arrays())
-        data.update(plate_geometry())
+        data.update(self.hooks.plate_geometry())
         contact_mesh = self.contact_mesh
-        data["object_floor_clearance_m"] = np.array(
-            [
-                (contact_mesh.vertices @ frame[2, :3]).min() + frame[2, 3]
-                for frame in data["actor_world"][:, 0]
-            ]
-        )
+        if contact_mesh is not None:
+            data["object_floor_clearance_m"] = np.array(
+                [
+                    (contact_mesh.vertices @ frame[2, :3]).min() + frame[2, 3]
+                    for frame in data["actor_world"][:, 0]
+                ]
+            )
         for i, mesh in enumerate(self.meshes):
             data[f"actor_mesh_{i}_vertices"] = mesh.vertices
             data[f"actor_mesh_{i}_faces"] = mesh.faces
@@ -860,7 +827,7 @@ class Environment:
             "actor_density_kg_m3": self.densities,
             "scoring_hand_offset_m": float(self.planner.hand_to_tcp[2, 3]),
             "hand_to_tcp": self.planner.hand_to_tcp.tolist(),
-            "fixed_actors": [],
+            "fixed_actors": list(self.fixed_actor_names),
             "rigid_friction": self.task.friction or 0.5,
             "gravity_m_s2": [0, 0, -9.81],
             "substep_s": STEP_S / self.substeps,
@@ -903,6 +870,7 @@ class Environment:
         if self.ipc_enabled:
             mechanics["ipc_contact_distance_m"] = IPC_CONTACT_DISTANCE_M
             mechanics["ipc_linear_system_solver"] = "linear_pcg"
+        suite_meta = self.hooks.recording_metadata(self.task)
         report: dict[str, Any] = {
             "scenario": "franka_grasp" if self.preset else "franka_rigid",
             "task": self.task.name,
@@ -917,10 +885,9 @@ class Environment:
             "save_every": self.save_every,
             "sensors": {},
             "actors": list(self.task.actors),
-            "actor_materials": {name: MATERIALS[name] for name in self.task.actors},
-            "lighting": MANIFEST["illumination"],
-            "plate_material": "Cherry",
-            "object_size_m": contact_mesh.extents.tolist(),
+            "object_size_m": (
+                contact_mesh.extents.tolist() if contact_mesh is not None else None
+            ),
             "mechanics": mechanics,
             "target_world": self.task.record_target.tolist(),
             "final_object_in_target": (
@@ -938,12 +905,14 @@ class Environment:
             "initial_actor_world": {
                 name: frame.tolist() for name, frame in self.initial_actor_world.items()
             },
-            "initial_in_hand_z_m": float(self.initial_z),
+            "initial_in_hand_z_m": (
+                float(self.initial_z) if self.initial_z is not None else 0.0
+            ),
             "policy_action_limit": self.task.limit,
             "control_qpos": "Row i advances physics step i to i+1. Seven arm positions in rad and a symmetric finger position in m.",
-            "source_revision": "univtac/UniVTAC@0dafa10262e22f486f160a55d6f11aeab12d8e7b",
             "grasp_world": self.grasp_world.tolist(),
             "robot_asset": ROBOT_ASSET,
+            **suite_meta,
         }
         if self.cameras:
             report["camera_intrinsics"] = self.head.intrinsics.tolist()

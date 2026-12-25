@@ -1,4 +1,4 @@
-"""Run selected UniVTAC expert tasks concurrently and summarize their scores."""
+"""Run selected UniVTAC or OpenViTac expert tasks concurrently and summarize scores."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
-from gentac.benchmark import TASKS
+from gentac.benchmark import ALL_TASKS, OPENVITAC_TASKS, SUITES, TASKS
 from gentac.io.recording import destination, read_json, write_json
 from gentac.sensors.presets import SENSORS
 
@@ -79,11 +79,17 @@ def _run_task(root: Path, task: str, options: dict[str, object]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--suite",
+        choices=(*SUITES, "all"),
+        default="univtac",
+        help="Suite to run when --tasks is omitted (default: univtac).",
+    )
+    parser.add_argument(
         "--tasks",
         nargs="+",
-        choices=TASKS,
-        default=TASKS,
-        help="Tasks to launch. Defaults to all eight.",
+        choices=ALL_TASKS,
+        default=None,
+        help="Tasks to launch. Defaults to all tasks in --suite.",
     )
     parser.add_argument("--jobs", type=int, default=2, help="Maximum parallel tasks.")
     parser.add_argument("--sensor", choices=("rigid", *SENSORS), default="rigid")
@@ -106,6 +112,13 @@ def main() -> None:
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.tasks is None:
+        if args.suite == "univtac":
+            args.tasks = list(TASKS)
+        elif args.suite == "openvitac":
+            args.tasks = list(OPENVITAC_TASKS)
+        else:
+            args.tasks = list(ALL_TASKS)
     if args.device is None:
         args.device = "cuda" if args.contact == "ipc" else "cpu"
     if args.contact == "ipc":
@@ -168,15 +181,16 @@ def main() -> None:
                 flush=True,
             )
 
-    results.sort(key=lambda result: TASKS.index(result["task"]))
+    results.sort(key=lambda result: ALL_TASKS.index(result["task"]))
     summary = {
         "created_at": datetime.now(UTC).isoformat(),
+        "suite": args.suite,
         "options": options,
         "results": results,
     }
     write_json(root / "summary.json", summary)
     lines = [
-        "# Parallel UniVTAC expert runs",
+        f"# Parallel benchmark expert runs ({args.suite})",
         "",
         f"Sensor: {args.sensor} · planner: {args.planner} · device: {args.device} · contact: {args.contact}",
         f"Seed starts at {args.seed} · requested successes per task: {args.episodes}",

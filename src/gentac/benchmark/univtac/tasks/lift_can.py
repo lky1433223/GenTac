@@ -3,7 +3,8 @@ from typing import ClassVar, Literal
 import numpy as np
 import torch
 
-from ...core.task import Actor, BaseTask, BaseTaskCfg, Pose, construct_grasp_pose
+from ..base_task import Actor, BaseTaskCfg, Pose, construct_grasp_pose
+from ..base_task import UniVTACTask as BaseTask
 
 
 class TaskCfg(BaseTaskCfg):

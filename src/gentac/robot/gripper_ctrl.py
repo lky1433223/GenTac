@@ -137,7 +137,8 @@ class ForceAdaptiveGripper(GripperController):
             return
         import genesis as gs
 
-        object_links = {link.idx for link in env.actors[0].links}
+        primary = getattr(env, "primary_entity", None) or env.actors[0]
+        object_links = {link.idx for link in getattr(primary, "links", ())}
         ignored = tuple(
             link.idx
             for link in env.scene.rigid_solver.links

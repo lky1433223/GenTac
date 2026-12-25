@@ -1,19 +1,17 @@
-"""Shared benchmark core: task/suite abstractions, environment, actors, poses, preview."""
+"""Shared benchmark core: task/suite abstractions, scene hooks, environment, actors, poses."""
 
 from .actor import Actor, ActorManager
 from .env import (
-    BOTTLES,
     DEPTH_PROFILES,
     GRIPPER_OFFSETS,
     HOME,
     PCG_ITERS,
     SAP_ITERS,
-    SOCKETS,
     Environment,
-    add_actors,
     transform,
 )
 from .preview import Preview
+from .scene_spec import SceneActors, SceneHooks
 from .task import (
     SUITES,
     BaseTask,
@@ -32,13 +30,11 @@ from .transforms import (
 )
 
 __all__ = [
-    "BOTTLES",
     "DEPTH_PROFILES",
     "GRIPPER_OFFSETS",
     "HOME",
     "PCG_ITERS",
     "SAP_ITERS",
-    "SOCKETS",
     "SUITES",
     "Actor",
     "ActorManager",
@@ -48,8 +44,9 @@ __all__ = [
     "Environment",
     "Pose",
     "Preview",
+    "SceneActors",
+    "SceneHooks",
     "SuiteRegistry",
-    "add_actors",
     "construct_grasp_pose",
     "get_align_matrix",
     "get_place_pose",
