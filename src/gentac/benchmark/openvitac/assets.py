@@ -128,12 +128,12 @@ class OpenViTacSceneHooks:
         return gs.options.VisOptions(shadow=False, **MANIFEST["illumination"])
 
     def add_support(self, scene: gs.Scene, *, ipc: bool = False) -> None:
-        # Keep an invisible safety plane at z=0; task actors provide the z=0.0025 plate.
+        # Keep an invisible safety plane at z=0 for non-IPC; in IPC mode every
+        # OpenViTac task supplies its own fixed plate box, so disable IPC on the
+        # fallback plane to avoid HalfPlaneVertexDistanceCheck against plate boxes.
         scene.add_entity(
             gs.morphs.Plane(visualization=False),
-            material=gs.materials.Rigid(
-                needs_coup=ipc, coup_type="ipc_only" if ipc else None
-            ),
+            material=gs.materials.Rigid(needs_coup=False),
             name="ground_plane",
         )
 
@@ -257,14 +257,15 @@ class OpenViTacSceneHooks:
                     rot_m = Rotation.from_quat(rot_xyzw).as_matrix()
                     for b_idx, (local_c, half_ext) in enumerate(boxes):
                         # Preserve top face while avoiding thin-slab SDF tunneling and
-                        # high-aspect-ratio TetGen blowup on the tabletop plate.
+                        # high-aspect-ratio TetGen blowup in non-IPC modes.
                         lc = np.asarray(local_c, dtype=np.float64).copy()
                         he = np.asarray(half_ext, dtype=np.float64).copy()
-                        min_hz = 0.02 if actor.id == "plate" else 0.002
-                        if he[2] < min_hz:
-                            top_z = lc[2] + he[2]
-                            he[2] = min_hz
-                            lc[2] = top_z - he[2]
+                        if not ipc:
+                            min_hz = 0.02 if actor.id == "plate" else 0.002
+                            if he[2] < min_hz:
+                                top_z = lc[2] + he[2]
+                                he[2] = min_hz
+                                lc[2] = top_z - he[2]
                         world_c = np.asarray(pos) + rot_m @ lc
                         scene.add_entity(
                             gs.morphs.Box(
